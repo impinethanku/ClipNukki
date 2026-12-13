@@ -1,6 +1,7 @@
 import os
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -100,13 +101,13 @@ class MoveModelsTest(unittest.TestCase):
 
 class SettingsTest(unittest.TestCase):
     def test_saving_from_two_threads_keeps_both_values(self):
-        with mock.patch.dict(app.config, clear=True), mock.patch.object(app, "save_config"):
-            threads = [threading.Thread(target=lambda k=k: [app.update_config(**{k: i}) for i in range(500)]) for k in ("x", "y")]
+        with mock.patch.dict(app.config, clear=True), mock.patch.object(app, "save_config", lambda cfg: time.sleep(0.001)):
+            threads = [threading.Thread(target=lambda k=k: [app.update_config(**{k: i}) for i in range(50)]) for k in ("x", "y")]
             for t in threads:
                 t.start()
             for t in threads:
                 t.join()
-            self.assertEqual((app.config["x"], app.config["y"]), (499, 499))
+            self.assertEqual((app.config["x"], app.config["y"]), (49, 49))
             app.update_config(x=None)
             self.assertNotIn("x", app.config)
 
