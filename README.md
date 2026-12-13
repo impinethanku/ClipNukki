@@ -4,7 +4,7 @@
 
 When I'm working on a design, removing the background from one image can mean opening another program, saving a PNG and loading it back in. ClipNukki skips that.
 
-Copy an image, double-click the ClipNukki icon in the Windows tray, and paste the result straight into your work. Nothing is saved to disk. After the model has been downloaded once, everything runs locally.
+Copy an image, double-click the ClipNukki icon in the Windows tray, and paste the result straight into your work. The image is never saved to disk. After the model has been downloaded once, everything runs locally.
 
 "Nukki" comes from the Korean design term 누끼 따기 (nukki ttagi), which means cutting a subject out of its background.
 
@@ -14,7 +14,7 @@ Left: Standard (Lite model). Right: High quality (General model). Same photo.
 
 ## Download
 
-Get `ClipNukki.exe` from [Releases](https://github.com/impinethanku/my-little-tools/releases/latest) and run it. There is no installer. On the first run the settings window opens by itself, showing whether the model is ready and how to use ClipNukki.
+Get `ClipNukki.exe` from [Releases](https://github.com/impinethanku/ClipNukki/releases/latest) and run it. There is no installer. On the first run the settings window opens by itself, showing whether the model is ready and how to use ClipNukki.
 
 Windows may show "Windows protected your PC" because the app isn't code-signed. Click **More info**, then **Run anyway**.
 
@@ -79,8 +79,16 @@ Models, settings, the model check record (`models_verified.json`) and logs are s
 
 ## Build from source
 
-Install Python and the packages in `requirements-build.txt`, then run `.\build.ps1` in PowerShell. It produces `dist\ClipNukki.exe` (a single-file PyInstaller build).
+Windows with Python 3.12. In PowerShell:
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements-build.txt
+.\build.ps1 -Python .venv\Scripts\python.exe
+```
+
+It produces `dist\ClipNukki.exe` (a single-file PyInstaller build) and `dist\THIRD-PARTY-NOTICES.txt`.
 
 ## License
 
-MIT (see LICENSE at the top of the repository). The background removal model is [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) (MIT), downloaded as the ONNX export published by [rembg](https://github.com/danielgatis/rembg) (MIT).
+MIT (see [LICENSE](LICENSE)). The background removal model is [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) (MIT), downloaded as the ONNX export published by [rembg](https://github.com/danielgatis/rembg) (MIT). The licenses of Python and the bundled packages are in `THIRD-PARTY-NOTICES.txt`, attached to each release.

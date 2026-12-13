@@ -14,7 +14,7 @@
 
 ## 내려받기
 
-[Releases](https://github.com/impinethanku/my-little-tools/releases/latest)에서 `ClipNukki.exe`를 받아 실행하세요. 설치 과정은 없습니다. 처음 실행하면 설정 창이 저절로 열려 모델이 준비됐는지와 쓰는 법을 보여 줍니다.
+[Releases](https://github.com/impinethanku/ClipNukki/releases/latest)에서 `ClipNukki.exe`를 받아 실행하세요. 설치 과정은 없습니다. 처음 실행하면 설정 창이 저절로 열려 모델이 준비됐는지와 쓰는 법을 보여 줍니다.
 
 처음 실행하면 "Windows의 PC 보호" 창이 뜰 수 있습니다. 코드 서명을 하지 않은 프로그램이라서 그렇습니다.
 1. 창에서 **추가 정보**를 누릅니다.
@@ -81,8 +81,16 @@ Windows를 켤 때 같이 시작할지와 언어도 여기서 정합니다. 모�
 
 ## 소스에서 빌드
 
-Python과 `requirements-build.txt`의 패키지를 설치한 뒤 PowerShell에서 `.\build.ps1`을 실행하면 `dist\ClipNukki.exe`가 만들어집니다(PyInstaller 단일 파일).
+Windows와 Python 3.12가 필요합니다. PowerShell에서 실행하세요.
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements-build.txt
+.\build.ps1 -Python .venv\Scripts\python.exe
+```
+
+`dist\ClipNukki.exe`(PyInstaller 단일 파일)와 `dist\THIRD-PARTY-NOTICES.txt`가 만들어집니다.
 
 ## 라이선스
 
-MIT(저장소 맨 위 LICENSE). 배경 제거 모델은 [BiRefNet](https://github.com/ZhengPeng7/BiRefNet)(MIT)이고, 모델 파일은 [rembg](https://github.com/danielgatis/rembg)(MIT)가 배포하는 ONNX 변환본을 받습니다.
+MIT([LICENSE](LICENSE)). 배경 제거 모델은 [BiRefNet](https://github.com/ZhengPeng7/BiRefNet)(MIT)이고, 모델 파일은 [rembg](https://github.com/danielgatis/rembg)(MIT)가 배포하는 ONNX 변환본을 받습니다. 함께 묶인 Python과 패키지의 라이선스는 릴리스에 첨부한 `THIRD-PARTY-NOTICES.txt`에 있습니다.

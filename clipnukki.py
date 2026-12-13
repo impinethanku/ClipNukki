@@ -611,45 +611,53 @@ def move_models(old, new):
         if check_model(key, src) != "ok":
             log(f"not moving damaged model {src}")
             continue
-        if os.path.exists(dst):
-            if check_model(key, dst) == "ok":
-                plan.append((key, src, dst, False))
-                continue
-            forget_model(dst)
-            os.remove(dst)
-        plan.append((key, src, dst, True))
-    need = sum(MODELS[k]["bytes"] for k, _, _, copy in plan if copy)
+        copy = not (os.path.exists(dst) and check_model(key, dst) == "ok")
+        plan.append((key, src, dst, copy, None))
+    need = sum(MODELS[k]["bytes"] for k, _, _, copy, _ in plan if copy)
     if need and shutil.disk_usage(new).free < need + DISK_MARGIN:
         raise MoveError(tr("move_disk", need=f"{need / 2 ** 20:.0f} MiB"))
-    copied = []
+    done = []
     try:
-        for key, src, dst, copy in plan:
+        for i, (key, src, dst, copy, _) in enumerate(plan):
             if not copy:
                 continue
-            tmp = dst + ".part"
+            fd, tmp = tempfile.mkstemp(dir=new, prefix=MODELS[key]["file"] + ".", suffix=".part")
+            os.close(fd)
+            backup = None
             try:
                 shutil.copyfile(src, tmp)
-                if os.path.getsize(tmp) != MODELS[key]["bytes"]:
-                    raise OSError("copied file has the wrong size")
+                if md5_of(tmp) != MODELS[key]["md5"]:
+                    raise OSError("copied file does not match the model")
+                if os.path.exists(dst):  # 같은 이름의 손상 파일은 옮기기가 끝날 때까지 다른 이름으로 남긴다
+                    os.replace(dst, tmp + ".old")
+                    backup = tmp + ".old"  # 이름 바꾸기에 성공한 뒤에만 되돌릴 대상으로 잡는다
                 os.replace(tmp, dst)
+            except OSError:
+                if backup:
+                    os.replace(backup, dst)
+                raise
             finally:
                 if os.path.exists(tmp):
                     os.remove(tmp)
-            copied.append(dst)
+            plan[i] = (key, src, dst, copy, backup)
+            done.append(plan[i])
             record_model(dst, True)
     except OSError as e:
         log(f"move failed, rolling back: {e!r}")
-        undo_move([(k, s, d, True) for k, s, d, c in plan if d in copied])
+        undo_move(done)
         raise MoveError(tr("move_disk", need=model_size(key)) if disk_error(e) else short_error(e)) from e
     return plan
 
 
 def undo_move(plan):
-    for key, src, dst, copy in plan:
-        if copy and os.path.exists(dst):
+    for key, src, dst, copy, backup in plan:
+        if copy and (backup or os.path.exists(dst)):
             forget_model(dst)
             try:
-                os.remove(dst)
+                if backup:
+                    os.replace(backup, dst)
+                else:
+                    os.remove(dst)
             except OSError as e:
                 log(f"could not undo copy {dst}: {e!r}")
 
@@ -663,10 +671,16 @@ def same_place(a, b):
 
 
 def finish_move(plan):
-    for key, src, dst, copy in plan:
-        if not os.path.isfile(dst) or same_place(src, dst):
-            log(f"kept {src}: new copy missing or same file")  # 새 위치에 따로 있는 정상 파일이 있을 때만 옛 파일을 지운다
+    for key, src, dst, copy, backup in plan:
+        # 새 위치에 따로 있는 정상 파일(지우기 직전에 해시 확인)이 있을 때만 옛 파일과 백업을 지운다
+        if same_place(src, dst) or not verify_model(key, dst):
+            log(f"kept {src}: new copy missing, damaged or same file")
             continue
+        if backup:
+            try:
+                os.remove(backup)
+            except OSError as e:
+                log(f"could not delete damaged model backup {backup}: {e!r}")
         forget_model(src)
         try:
             os.remove(src)
@@ -1262,6 +1276,8 @@ class SettingsWindow:
         self.add("BUTTON", tr("set_open"), self.ID_OPEN, 130, 62, 96, 28, win32con.BS_PUSHBUTTON | tab)
         self.reset = self.add("BUTTON", tr("set_default"), self.ID_DEFAULT, 232, 62, 96, 28,
                               win32con.BS_PUSHBUTTON | tab)
+        self.row("about", 24)
+        self.label("© 2026 impinethanku, MIT License", 16, 4, W - 32, color="gray")
         self.pinning = True
         self.separator()
         self.row("bottom", 44)
