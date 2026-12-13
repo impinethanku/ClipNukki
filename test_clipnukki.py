@@ -1,5 +1,6 @@
 import os
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -95,6 +96,23 @@ class MoveModelsTest(unittest.TestCase):
         app.finish_move(plan)
         self.assertEqual(self.files(self.old), {"lite": b"lite-model"})
         self.assertIn(b"damaged", self.files(self.new).values())
+
+
+class SettingsTest(unittest.TestCase):
+    def test_saving_from_two_threads_keeps_both_values(self):
+        with mock.patch.dict(app.config, clear=True), mock.patch.object(app, "save_config"):
+            threads = [threading.Thread(target=lambda k=k: [app.update_config(**{k: i}) for i in range(500)]) for k in ("x", "y")]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual((app.config["x"], app.config["y"]), (499, 499))
+            app.update_config(x=None)
+            self.assertNotIn("x", app.config)
+
+    def test_a_log_that_cannot_be_written_stops_nothing(self):
+        with mock.patch.object(app, "LOG", tempfile.gettempdir()):
+            app.log("not written")
 
 
 if __name__ == "__main__":
