@@ -285,11 +285,15 @@ _download_lock = threading.Lock()
 _downloading = {}
 _download_error = {}  # key -> (kind, detail), 마지막 내려받기가 실패했을 때만
 _moving = threading.Event()
+_config_lock = threading.Lock()
 
 
 def log(msg):
-    with open(LOG, "a", encoding="utf-8") as f:
-        f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    try:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    except OSError:
+        pass  # 기록을 못 남긴다고 하던 일(모델 되돌리기 등)을 멈추지 않는다
 
 
 def load_config():
@@ -326,15 +330,17 @@ def save_config(cfg):
 
 def update_config(**changes):
     """디스크에 먼저 저장하고, 저장된 뒤에만 실행 중인 설정을 바꾼다(실패하면 OSError, 화면과 파일 모두 이전 값)."""
-    new = dict(config)
-    for k, v in changes.items():
-        if v is None:
-            new.pop(k, None)
-        else:
-            new[k] = v
-    save_config(new)
-    config.clear()
-    config.update(new)
+    with _config_lock:  # 폴더를 옮기는 스레드와 설정 창이 동시에 저장해도 서로의 값을 지우지 않게
+        new = dict(config)
+        for k, v in changes.items():
+            if v is None:
+                new.pop(k, None)
+            else:
+                new[k] = v
+        save_config(new)
+        config.update(new)  # 다른 스레드가 읽는 중이라 비우지 않고 바뀐 값만 덮는다
+        for k in config.keys() - new.keys():
+            del config[k]
 
 
 config = load_config()
@@ -1714,6 +1720,7 @@ class Tray:
         wc.lpszClassName = "ClipNukkiTray"
         wc.lpfnWndProc = {
             WM_TRAY: self.on_tray,
+            win32gui.RegisterWindowMessage("TaskbarCreated"): self.on_taskbar,
             win32con.WM_COMMAND: self.on_command,
             win32con.WM_DESTROY: self.on_destroy,
         }
@@ -1794,6 +1801,10 @@ class Tray:
         except OSError as e:
             log(traceback.format_exc())
             self.set_tip(tr("tip"), balloon=tr("save_fail", error=short_error(e)), error=True)
+
+    def on_taskbar(self, hwnd, msg, wparam, lparam):
+        self.set_tip(tr("tip"), add=True)  # 탐색기가 다시 시작되면 아이콘이 사라져 다시 올린다
+        return 0
 
     def on_tray(self, hwnd, msg, wparam, lparam):
         if lparam == win32con.WM_LBUTTONDBLCLK:
