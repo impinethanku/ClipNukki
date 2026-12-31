@@ -54,7 +54,7 @@ WebP is input only; ClipNukki does not write WebP. Whether the transparent backg
 
 ## Models and performance
 
-The first run downloads the model you picked. Standard is the default.
+ClipNukki downloads the selected model the first time you remove a background. Standard is the default.
 
 | Model | Download | Time per image | Peak memory |
 |---|---|---|---|
