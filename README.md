@@ -32,7 +32,7 @@ Right-click the icon to switch model or language, open the model folder, or quit
 
 | | Formats |
 |---|---|
-| Input | Clipboard images (PNG, DIBV5, DIB), and image files copied in File Explorer that Pillow can read, including WebP files. Only the first frame of a multi-frame file is processed |
+| Input | Clipboard images (PNG, DIBV5, DIB), and image files copied in File Explorer that Pillow can read, including WebP files. Only the first frame of a multi-frame file is processed. If you copy several files, only the first image that can be read is processed |
 | Output | PNG and DIBV5, which keep transparency, and a DIB composited on white |
 
 WebP is input only; ClipNukki does not write WebP. Whether the transparent background survives depends on which clipboard format the receiving app takes: some get transparency, others get the white-background version.
@@ -40,9 +40,9 @@ WebP is input only; ClipNukki does not write WebP. Whether the transparent backg
 ## Good to know
 
 - If you copy something else while an image is being processed, your new copy is left alone and is not overwritten by the result.
-- An image that is already mostly transparent (more than 5% of pixels with almost no opacity) skips background removal. When removal does run, the original semi-transparent areas and colors are kept.
+- An image that is already mostly transparent (more than 5% of pixels with almost no opacity) skips background removal, and the clipboard is left as it is. The exception is an image where every pixel is fully transparent: it is treated as opaque and processed. When removal does run, the original semi-transparent areas and colors are kept.
 - The model is unloaded from memory after 5 idle minutes.
-- A model file is checked once, after it downloads or the first time an existing file is used. A damaged or incomplete file shows as damaged in Settings and is downloaded again. A file that passed is not checked again unless it changes.
+- A model file is checked once, after it downloads or the first time an existing file is used. A damaged or incomplete file shows as damaged in Settings and is downloaded again. A file with the same name but different content is never deleted; it is kept next to the model with a name ending in `.old`, which you can delete yourself. A file that passed is not checked again unless it changes.
 - If the result can't be put on the clipboard, the image you copied is put back (its image formats and a File Explorer file list, not other content such as text copied with it). The notice says whether it was put back fully or only partly. If part of the original couldn't be kept before the clipboard was cleared, that also counts as partly. If nothing could be put back, the notice asks you to copy the image again. If only some result formats could be written, a notice says some apps may paste it without transparency.
 - If a setting can't be saved, Settings says so and keeps the previous value. Changing the model folder copies the models first and deletes the old ones only after the new folder is saved, so a failure leaves the old folder as it was. If the new path is the same folder under another name (a symbolic link, a junction or an 8.3 short name), nothing is moved or deleted.
 
@@ -67,7 +67,7 @@ Images never leave your PC. The internet is used only to download the model the 
 
 ## Settings
 
-Right-click the tray icon and choose **Settings...**. The top of the window says whether the model is ready. If it isn't, **Download now** shows the progress, and if the download fails, **Try again** appears with the reason (connection or disk space). Below that are the three steps for using ClipNukki and a table that compares the two models by speed, result, download size and memory. If this PC has less memory than the selected model needs plus 2 GB, a red warning appears under the table.
+Right-click the tray icon and choose **Settings...**. The top of the window says whether the model is ready. If it isn't, **Download now** shows the progress, and if the model can't be downloaded or read, **Try again** appears with the reason (connection, server, disk space, a wrong file on the server, or a model file that can't be read). Below that are the three steps for using ClipNukki and a table that compares the two models by speed, result, download size and memory. If this PC has less memory than the selected model needs plus 2 GB, a red warning appears under the table.
 
 You can also start ClipNukki with Windows and pick the language. The model folder is under **Show advanced settings**. On a small screen the window fits the screen: the upper part scrolls (up and down, and sideways on a narrow screen) and **Close** stays at the bottom. Changes are saved right away, and the window says when each one takes effect. When you change the model folder, models you already downloaded are moved to it, so nothing is downloaded again.
 
