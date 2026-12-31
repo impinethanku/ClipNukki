@@ -86,9 +86,14 @@ EN = {
     "tip": "ClipNukki: double-click to remove the background",
     "welcome": "Copy an image, then double-click this icon.\n{model} downloads {size} on first use.",
     "run": "Remove background",
-    "original": "Copy the original image again",
+    "original": "Copy the original again",
     "original_done": "The original image is on the clipboard again. You can paste it.",
-    "original_failed": "Could not copy the original image again. Try again.",
+    "original_files": "The files you copied are on the clipboard again. You can paste them.",
+    "original_partial": "Only part of the original could be copied again. If pasting doesn't work, copy it again from where you got it.",
+    "original_failed": "Could not copy the original again, so the clipboard was left as it is. Try again.",
+    "original_failed_partial": "Could not copy the original again, and only part of what was on the clipboard is left. Try again.",
+    "original_lost": "Could not copy the original again, and the clipboard is now empty. Try again.",
+    "original_changed": "The clipboard has changed, so it was left as it is.",
     "original_tip": " Until you copy something else, you can copy the original again from the right-click menu.",
     "lite": "Standard (faster)",
     "general": "High quality (slower)",
@@ -148,6 +153,7 @@ EN = {
     "hk_keys": "Use a letter, a number, or F1 to F24 as the last key.",
     "hk_typing": "That is used for typing. Try other keys.",
     "hk_common": "Most apps already use that. Try other keys.",
+    "hk_win": "The Windows key can't be used. Try Ctrl, Alt, or Shift.",
     "hk_taken": "Another app is using it, so it can't be set. Try other keys.",
     "hk_start": "The shortcut {keys} isn't working now. You can change it in settings.",
     "how3": "3. When the \"done\" notice appears, paste (Ctrl+V).",
@@ -179,10 +185,10 @@ EN = {
     "disk_full_old": "Not enough disk space to download the model ({need} needed). If you don't need them, you can delete the old model files (.old) this app left in the model folder.",
     "move_disk": "Not enough space in the new folder ({need} needed).",
     "clip_partial": "Background removed, but only some clipboard formats could be written. Some apps may paste it without transparency.",
-    "clip_restored": "Could not put the result on the clipboard, so the image you copied was put back. Try again.",
-    "clip_partial_restore": "Could not put the result on the clipboard, and only part of the image you copied could be put back. If pasting doesn't work, copy the image again.",
+    "clip_restored": "Could not put the result on the clipboard, so what you copied was put back. Try again.",
+    "clip_partial_restore": "Could not put the result on the clipboard, and only part of what you copied could be put back. If pasting doesn't work, copy it again.",
     "clip_other_formats": " Other content copied with it, such as text, was not put back.",
-    "clip_lost": "Could not put the result on the clipboard, and the original image could not be restored. Copy the image again.",
+    "clip_lost": "Could not put the result on the clipboard, and what you copied could not be put back. Copy it again.",
     "save_fail": "Could not save the setting, so the previous value is kept.\n{error}",
     "save_fail_short": "Could not save the setting: {error}",
     "err_access": "no permission, or another program is using the file",
@@ -216,9 +222,14 @@ KO = {
     "tip": "클립보드 누끼: 더블클릭",
     "welcome": "이미지를 복사하고 이 아이콘을 더블클릭하세요.\n{model} 모델은 첫 사용 시 {size}를 내려받습니다.",
     "run": "누끼 따기",
-    "original": "원본 그림 다시 복사",
+    "original": "원본 다시 복사",
     "original_done": "원본 그림을 다시 복사했습니다. 붙여 넣으면 됩니다.",
-    "original_failed": "원본 그림을 다시 복사하지 못했습니다. 다시 시도해 주세요.",
+    "original_files": "복사했던 파일을 다시 복사했습니다. 붙여 넣으면 됩니다.",
+    "original_partial": "원본을 일부 형식만 다시 복사했습니다. 붙여 넣기가 안 되면 처음 복사한 곳에서 다시 복사해 주세요.",
+    "original_failed": "원본을 다시 복사하지 못해 클립보드를 그대로 두었습니다. 다시 시도해 주세요.",
+    "original_failed_partial": "원본을 다시 복사하지 못했고, 클립보드에 있던 것도 일부 형식만 남았습니다. 다시 시도해 주세요.",
+    "original_lost": "원본을 다시 복사하지 못했고 클립보드가 비었습니다. 다시 시도해 주세요.",
+    "original_changed": "클립보드가 바뀌어 지금 내용을 그대로 두었습니다.",
     "original_tip": " 다른 것을 복사하기 전까지 오른쪽 메뉴에서 원본을 다시 복사할 수 있어요",
     "lite": "기본 (빠름)",
     "general": "고품질 (느림)",
@@ -278,6 +289,7 @@ KO = {
     "hk_keys": "마지막 키는 글자, 숫자, F1~F24 가운데 하나로 눌러 주세요",
     "hk_typing": "글을 쓸 때 누르는 키라 정할 수 없습니다. 다른 키를 눌러 보세요",
     "hk_common": "이미 널리 쓰는 키라 정할 수 없습니다. 다른 키를 눌러 보세요",
+    "hk_win": "Windows 키는 쓸 수 없습니다. Ctrl, Alt, Shift로 눌러 보세요",
     "hk_taken": "다른 앱이 쓰고 있어 정할 수 없습니다. 다른 키를 눌러 보세요",
     "hk_start": "{keys} 단축키가 지금 동작하지 않습니다. 설정에서 다른 키로 바꿀 수 있습니다.",
     "how3": "3. \"누끼 완료\" 알림이 뜨면 붙여 넣습니다 (Ctrl+V).",
@@ -309,10 +321,10 @@ KO = {
     "disk_full_old": "디스크 공간이 부족해 모델을 받지 못했습니다({need} 필요). 모델 폴더에 이 앱이 남긴 옛 모델 파일(.old)은 필요 없으면 지워도 됩니다.",
     "move_disk": "새 폴더에 공간이 부족합니다({need} 필요).",
     "clip_partial": "누끼는 땄지만 클립보드에 일부 형식만 넣었습니다. 붙여 넣는 프로그램에 따라 투명 배경이 안 될 수 있습니다.",
-    "clip_restored": "결과를 클립보드에 넣지 못해, 복사했던 이미지를 다시 넣어 두었습니다. 다시 시도해 주세요.",
-    "clip_partial_restore": "결과를 클립보드에 넣지 못했고, 복사했던 이미지도 일부 형식만 다시 넣었습니다. 붙여 넣기가 안 되면 이미지를 다시 복사해 주세요.",
-    "clip_other_formats": " 이미지와 같이 복사돼 있던 글자 같은 다른 형식은 되돌리지 못했습니다.",
-    "clip_lost": "결과를 클립보드에 넣지 못했고 원래 이미지도 되돌리지 못했습니다. 이미지를 다시 복사해 주세요.",
+    "clip_restored": "결과를 클립보드에 넣지 못해, 복사했던 것을 다시 넣어 두었습니다. 다시 시도해 주세요.",
+    "clip_partial_restore": "결과를 클립보드에 넣지 못했고, 복사했던 것도 일부 형식만 다시 넣었습니다. 붙여 넣기가 안 되면 다시 복사해 주세요.",
+    "clip_other_formats": " 같이 복사돼 있던 글자 같은 다른 형식은 되돌리지 못했습니다.",
+    "clip_lost": "결과를 클립보드에 넣지 못했고 복사했던 것도 되돌리지 못했습니다. 다시 복사해 주세요.",
     "save_fail": "설정을 저장하지 못해 이전 값을 그대로 씁니다.\n{error}",
     "save_fail_short": "설정을 저장하지 못했습니다: {error}",
     "err_access": "권한이 없거나 다른 프로그램이 파일을 쓰는 중",
@@ -1164,7 +1176,7 @@ def write_clipboard_image(img, stamp, hwnd):
             if saved and restored == len(saved) and not missed:
                 return "restored"
             return "partial_restore" if restored else "lost"
-    keep_original(saved, hwnd)
+    keep_original(saved, missed, hwnd, True)
     return "ok" if len(written) == 3 else "partial"
 
 
@@ -1180,26 +1192,31 @@ def put_back(saved):
     return restored
 
 
-# 마지막으로 누끼를 딴 그림의 원본: (snapshot_clipboard가 보관한 형식, 우리가 결과를 넣은 뒤의 클립보드 번호).
+# 마지막으로 누끼를 딴 그림의 원본: (snapshot_clipboard가 보관한 형식, 그때 읽지 못한 형식 수,
+# 우리가 넣은 뒤의 클립보드 번호, 지금 클립보드에 누끼 결과가 있는지).
 # 메모리에만 둔다. 번호가 달라지면 사용자가 다른 것을 복사한 것이라 버린다.
 _original = None
 _original_lock = threading.Lock()
 
 
-def keep_original(saved, hwnd):
+def keep_original(saved, missed, hwnd, is_result):
     """클립보드를 닫은 뒤에 부른다. 닫을 때 번호가 오르는 경우가 있어도 우리 번호로 적히게 한다."""
     global _original
     with _original_lock:
         stamp = wcb.GetClipboardSequenceNumber()
         # 번호를 읽기 전에 다른 앱이 새로 복사했으면 주인이 바뀌어 있다
-        _original = (saved, stamp) if saved and wcb.GetClipboardOwner() == hwnd else None
+        try:
+            ours = wcb.GetClipboardOwner() == hwnd
+        except pywintypes.error:  # 주인 없이 바뀌었다
+            ours = False
+        _original = (saved, missed, stamp, is_result) if saved and ours else None
 
 
 def current_original():
     """지금 되돌릴 수 있는 원본 또는 None. 클립보드가 바뀌었으면 원본을 버린다."""
     global _original
     with _original_lock:
-        if _original and wcb.GetClipboardSequenceNumber() != _original[1]:
+        if _original and wcb.GetClipboardSequenceNumber() != _original[2]:
             _original = None
         return _original
 
@@ -1208,19 +1225,30 @@ def copy_original(hwnd):
     global _original
     original = current_original()
     if not original:
-        return False, tr("clipboard_changed")
-    saved, stamp = original
+        return False, tr("original_changed")
+    saved, missed, stamp, is_result = original
     with open_clipboard(hwnd):
         if wcb.GetClipboardSequenceNumber() != stamp:
-            return False, tr("clipboard_changed")
+            return False, tr("original_changed")
+        current, unread = snapshot_clipboard()
         wcb.EmptyClipboard()
         restored = put_back(saved)
-    if restored < len(saved):
-        keep_original(saved, hwnd)  # 다시 눌러 볼 수 있게 남긴다
-        return False, tr("original_failed")
-    with _original_lock:
-        _original = None
-    return True, tr("original_done") + (tr("clip_other_formats") if last_restore_dropped_other else "")
+        kept = 0 if restored else put_back(current)
+    done = restored == len(saved)
+    if done:
+        with _original_lock:
+            _original = None
+    else:
+        keep_original(saved, missed, hwnd, is_result and kept > 0)  # 다시 눌러 볼 수 있게 남긴다
+    if not restored:
+        if not kept:
+            return False, tr("original_lost")
+        return False, tr("original_failed_partial" if unread or kept < len(current) else "original_failed")
+    if missed or not done:
+        text = "original_partial"
+    else:
+        text = "original_files" if saved[0][0] == win32con.CF_HDROP else "original_done"  # 그림이 있으면 그림이 앞이다
+    return done, tr(text) + (tr("clip_other_formats") if last_restore_dropped_other else "")
 
 
 # 되돌리는 형식: 이미지(PNG, DIBV5, DIB)와 탐색기 파일 목록. 클립보드의 나머지 형식(글자, HTML, 앱 전용 형식,
@@ -1231,13 +1259,16 @@ last_restore_dropped_other = False
 
 def has_other_formats():
     """이미지와 파일 목록 말고 다른 형식이 같이 있었는지(되돌리지 못한다고 정확히 알리려고). 클립보드가 열린 상태에서 부른다."""
+    # 탐색기는 파일 목록에 늘 탐색기용 형식을 붙인다. 그림 없이 파일만 있으면 글자가 있을 때만 센다.
+    files_only = wcb.IsClipboardFormatAvailable(win32con.CF_HDROP) and not any(
+        wcb.IsClipboardFormatAvailable(f) for f in (PNG_FORMAT, win32con.CF_DIBV5, win32con.CF_DIB))
     fmt = 0
     try:
         while True:
             fmt = wcb.EnumClipboardFormats(fmt)
             if not fmt:
                 return False
-            if fmt not in IMAGE_FAMILY and fmt != PNG_FORMAT:
+            if fmt == win32con.CF_UNICODETEXT or not files_only and fmt not in IMAGE_FAMILY and fmt != PNG_FORMAT:
                 return True
     except pywintypes.error:
         return False
@@ -1272,6 +1303,9 @@ def snapshot_clipboard():
 
 
 def process_clipboard(hwnd, progress=lambda s: None):
+    original = current_original()
+    if original and original[3]:  # 클립보드에 우리가 넣은 결과가 그대로 있다
+        return True, tr("skipped")
     img, stamp, unreadable = read_clipboard_image()
     if img is None:
         return False, tr("bad_image" if unreadable else "no_image")
@@ -1423,6 +1457,7 @@ class SettingsWindow:
     last_tone = "ok"
     expanded = False
     waiting = None  # 새 단축키를 기다리는 동안 그 자리에 보일 문구 키
+    wait_start = 0  # 기다리게 한 클릭의 메시지 시각
     # 표 열: (x, 폭) 96 DPI 기준
     COLS = {"name": (28, 112), "speed": (148, 70), "quality": (222, 84), "download": (310, 78),
             "memory": (392, 80), "status": (476, 68)}
@@ -1900,6 +1935,7 @@ class SettingsWindow:
             # 버튼이 숨으므로 창이 직접 초점을 받는다. 창이 초점을 잃으면 on_killfocus가 취소한다.
             win32gui.SetFocus(self.hwnd)
             self.waiting = "hk_press"
+            self.wait_start = windll.user32.GetMessageTime()
         elif cid == self.ID_NO_HOTKEY:
             if self.saved(self.tray.set_hotkey, None):
                 self.say(tr("n_language"))
@@ -1951,7 +1987,10 @@ class SettingsWindow:
             return False
         if msg.message in (win32con.WM_LBUTTONDOWN, win32con.WM_RBUTTONDOWN, win32con.WM_MBUTTONDOWN,
                            win32con.WM_NCLBUTTONDOWN, win32con.WM_NCRBUTTONDOWN):
-            self.stop_waiting()
+            # "정하기"를 더블클릭하면 두 번째 누름이 버튼이 숨은 자리에 들어온다. 그것은 취소로 보지 않는다.
+            if msg.message != win32con.WM_LBUTTONDOWN or \
+                    msg.time - self.wait_start & 0xFFFFFFFF > windll.user32.GetDoubleClickTime():
+                self.stop_waiting()
             return False
         if not win32con.WM_KEYFIRST <= msg.message <= win32con.WM_KEYLAST:
             return False
@@ -1971,7 +2010,7 @@ class SettingsWindow:
             self.stop_waiting()
             return
         if win32api.GetKeyState(win32con.VK_LWIN) < 0 or win32api.GetKeyState(win32con.VK_RWIN) < 0:
-            problem = "hk_common"
+            problem = "hk_win"
         else:
             problem = hotkey_problem(mods, vk) or ("hk_typing" if types_text(mods, vk) else None)
         if not problem:
@@ -2258,7 +2297,7 @@ class Tray:
             return
         try:
             ok, msg = copy_original(self.hwnd)
-        except (RuntimeError, pywintypes.error) as e:
+        except (RuntimeError, MemoryError, pywintypes.error) as e:
             log(traceback.format_exc())
             ok, msg = False, str(e) if isinstance(e, RuntimeError) else tr("original_failed")
         self.set_tip(None, balloon=msg, error=not ok)
