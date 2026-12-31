@@ -241,7 +241,7 @@ class ModelFileTest(ModelsTestCase):
         window = app.SettingsWindow.__new__(app.SettingsWindow)
         window.radio, window.state = {"lite": 1, "general": 2}, {"lite": 3, "general": 4}
         for hwnd, name in enumerate(("status", "get", "progress", "lowmem", "advanced", "folder", "reset", "change",
-                                     "auto", "lang", "how2", "hotkey", "choose", "wait"), 5):
+                                     "auto", "lang", "how2", "hotkey", "choose", "wait", "trim"), 5):
             setattr(window, name, hwnd)
         window.tray = mock.Mock(hotkey_on=False)
         window.colors, window.layout_key, window.place = {}, None, mock.Mock()
@@ -554,12 +554,12 @@ class ClipboardTest(unittest.TestCase):
     DIB, DIBV5, FILES = app.win32con.CF_DIB, app.win32con.CF_DIBV5, app.win32con.CF_HDROP
 
     def setUp(self):
-        self.during = lambda: None
+        self.during, self.mask = lambda: None, None
 
         def predict(session, img):
             self.seen = img.copy()
             self.during()
-            return Image.new("L", img.size, 200)
+            return self.mask or Image.new("L", img.size, 200)
         for patch in (mock.patch.dict(app.config, language="en"), mock.patch.object(app, "log", lambda m: None),
                       mock.patch.object(app, "get_session", lambda progress: None),
                       mock.patch.object(app, "predict_mask", predict)):
@@ -591,6 +591,47 @@ class ClipboardTest(unittest.TestCase):
         img.paste((10, 20, 30, 255), (1, 0, 2, 10))  # 5%는 넘지 않으면 배경을 지운다
         self.run_on({app.PNG_FORMAT: png(img)})
         self.assertIsNotNone(self.seen)
+
+    def cut(self, mask, trim=True):
+        """predict_mask가 이 마스크를 낼 때의 결과 그림."""
+        self.mask = mask
+        img = Image.effect_noise(mask.size, 90).convert("RGB")
+        with mock.patch.dict(app.config, {"trim": True} if trim else {}):
+            self.assertTrue(self.run_on({app.PNG_FORMAT: png(img)})[0])
+        out = self.result()
+        self.assertEqual(self.clipboard.formats[self.DIBV5], app.dibv5_bytes(out))
+        img.putalpha(mask)
+        return img, out
+
+    def test_empty_space_is_cut_only_when_chosen(self):
+        mask = Image.new("L", (90, 60))
+        mask.paste(255, (30, 20, 50, 45))
+        mask.putpixel((2, 3), 4)  # 눈에 안 보이는 얼룩
+        whole, out = self.cut(mask, trim=False)
+        self.assertEqual((out.size, out.tobytes()), (whole.size, whole.tobytes()))
+        whole, out = self.cut(mask)
+        self.assertEqual(out.tobytes(), whole.crop((30, 20, 50, 45)).tobytes())
+        for level in (0, 4):  # 남길 것이 하나도 없으면 자르지 않는다
+            whole, out = self.cut(Image.new("L", (9, 6), level))
+            self.assertEqual((out.size, out.tobytes()), (whole.size, whole.tobytes()))
+
+    def test_cutting_keeps_thin_hair_and_soft_shadows(self):
+        y, x = np.mgrid[:200, :300]
+        shadow = 90 * np.exp(-(((x - 150) / 45) ** 2 + ((y - 150) / 12) ** 2))
+        body = 255.0 * ((abs(x - 150) < 30) & (abs(y - 100) < 45))
+        hair = np.zeros((200, 300))
+        hair[20:60, 150] = np.linspace(12, 200, 40)  # 끝으로 갈수록 옅어지는 한 픽셀 굵기
+        mask = np.maximum(np.maximum(shadow, body), hair).round().astype("uint8")
+        whole, out = self.cut(Image.fromarray(mask))
+        self.assertLess(out.width * out.height, whole.width * whole.height)
+        kept = Image.new("RGBA", whole.size)
+        columns, rows = np.nonzero(mask.max(0) >= 5)[0], np.nonzero(mask.max(1) >= 5)[0]
+        kept.paste(out, (columns[0], rows[0]))
+        self.assertEqual(rows[0], 20)  # 머리카락 끝이 남았다
+        for back in (0, 255):  # 검은 바탕과 흰 바탕 어디에 놓아도 차이가 2%를 넘지 않는다
+            a, b = (np.asarray(Image.alpha_composite(Image.new("RGBA", whole.size, (back,) * 3 + (255,)), image)).astype(int)
+                    for image in (whole, kept))
+            self.assertLessEqual(abs(a - b).max(), 5)
 
     def test_closing_the_source_app_is_not_a_new_copy(self):
         def close_app():
@@ -862,6 +903,17 @@ class HotkeyTest(unittest.TestCase):
                     json.dump({"model": "general", "hotkey": value}, f)
                 cfg = app.load_config()
                 self.assertEqual((cfg["model"], cfg.get("hotkey")), ("general", value if value == self.CTRL_SHIFT_N else None))
+            for value in (True, False, 1, "yes", None):
+                with self.subTest(trim=value), open(app.CONFIG, "w", encoding="utf-8") as f:
+                    json.dump({"trim": value}, f)
+                self.assertEqual("trim" in app.load_config(), value is True)
+
+    def test_crop_choice_is_saved(self):
+        self.window.trim = 4
+        for checked, value in ((1, True), (0, None)):
+            with mock.patch.object(app.win32gui, "SendMessage", return_value=checked):
+                self.window.on_command(2, 0, self.window.ID_TRIM, 0)
+            self.assertEqual((app.config.get("trim"), self.save.call_args[0][0].get("trim")), (value, value))
 
     def test_start_and_exit(self):
         balloons = []

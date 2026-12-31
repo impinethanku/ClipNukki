@@ -199,6 +199,8 @@ EN = {
     "set_default": "Default",
     "set_autostart": "Start ClipNukki when Windows starts",
     "set_autostart_fail": "Could not change the startup setting: {error}",
+    "set_trim": "Crop empty space",
+    "trim_note": "Cuts off the empty space left after the background is removed, so the image gets smaller.",
     "set_language": "Language",
     "set_close": "Close",
     "set_busy_dl": "A download is already running.",
@@ -323,6 +325,8 @@ KO = {
     "set_default": "기본값",
     "set_autostart": "Windows를 켤 때 같이 시작",
     "set_autostart_fail": "시작 설정을 바꾸지 못했습니다: {error}",
+    "set_trim": "빈 여백 잘라내기",
+    "trim_note": "배경을 지운 뒤 남은 빈 공간을 잘라 그림이 작아집니다.",
     "set_language": "언어",
     "set_close": "닫기",
     "set_busy_dl": "이미 내려받는 중입니다.",
@@ -394,6 +398,8 @@ def load_config():
     hotkey = cfg.get("hotkey")
     if type(hotkey) is not int or not 0 < hotkey < 8 << 8 or hotkey_problem(hotkey >> 8, hotkey & 0xFF):
         cfg.pop("hotkey", None)
+    if cfg.get("trim") is not True:
+        cfg.pop("trim", None)
     return cfg
 
 
@@ -1014,6 +1020,13 @@ def already_transparent(img):
     return sum(hist[:10]) * 20 > img.width * img.height
 
 
+def trim_empty(img):
+    """알파가 있는 곳만 남게 네모로 자른다. 전부 투명하면 그대로 둔다."""
+    # 모델이 빈 배경에 남기는 얼룩은 거의 알파 1~3이다. 5부터 남기면 잘린 자리도 불투명도 2%를 넘지 않는다.
+    box = img.getchannel("A").point(lambda a: 255 if a >= 5 else 0).getbbox()
+    return img.crop(box) if box else img
+
+
 @contextmanager
 def open_clipboard(hwnd=0):
     for attempt in range(10):
@@ -1206,6 +1219,8 @@ def process_clipboard(hwnd, progress=lambda s: None):
         out, skipped = remove_bg(img, progress)
     if skipped:
         return True, tr("skipped")
+    if "trim" in config:
+        out = trim_empty(out)
     result = write_clipboard_image(out, stamp, hwnd)
     if result == "changed":
         return False, tr("clipboard_changed")
@@ -1337,7 +1352,7 @@ class SettingsWindow:
     """
     CLASS = "ClipNukkiSettings"
     ID_LITE, ID_GENERAL, ID_GET, ID_CHANGE, ID_OPEN, ID_DEFAULT, ID_AUTO, ID_LANG, ID_CLOSE = range(2001, 2010)
-    ID_ADVANCED, ID_HOTKEY, ID_NO_HOTKEY = 2010, 2011, 2012
+    ID_ADVANCED, ID_HOTKEY, ID_NO_HOTKEY, ID_TRIM = 2010, 2011, 2012, 2013
     TIMER = 1
     WIDTH = 560
     current = None
@@ -1516,15 +1531,18 @@ class SettingsWindow:
         self.row("lowmem", 40)
         self.lowmem = self.label("", 28, 0, W - 44, 34, color="warn")
         self.separator()
-        self.row("general", 100)
+        self.row("general", 150)
         self.auto = self.add("BUTTON", tr("set_autostart"), self.ID_AUTO, 16, 0, W - 32, 22,
                              win32con.BS_AUTOCHECKBOX | tab | grp)
-        self.label(tr("set_language"), 16, 36, 100)
-        self.lang = self.add("COMBOBOX", "", self.ID_LANG, 124, 32, 200, 120,
+        self.trim = self.add("BUTTON", tr("set_trim"), self.ID_TRIM, 16, 28, W - 32, 22,
+                             win32con.BS_AUTOCHECKBOX | tab | grp)
+        self.label(tr("trim_note"), 34, 52, W - 50, color="gray")
+        self.label(tr("set_language"), 16, 86, 100)
+        self.lang = self.add("COMBOBOX", "", self.ID_LANG, 124, 82, 200, 120,
                              win32con.CBS_DROPDOWNLIST | win32con.WS_VSCROLL | tab | grp)
         for language in LANGUAGE_IDS.values():
             win32gui.SendMessage(self.lang, win32con.CB_ADDSTRING, 0, self.language_label(language))
-        self.advanced = self.add("BUTTON", "", self.ID_ADVANCED, 16, 68, 200, 28, win32con.BS_PUSHBUTTON | tab | grp)
+        self.advanced = self.add("BUTTON", "", self.ID_ADVANCED, 16, 118, 200, 28, win32con.BS_PUSHBUTTON | tab | grp)
         self.row("adv", 96)
         self.label(tr("set_location"), 16, 8, W - 32, bold=True)
         self.folder = self.label("", 28, 32, W - 44, 22, style=0x1000 | 0x200 | 0x8000)  # SUNKEN|CENTERIMAGE|ENDELLIPSIS
@@ -1777,6 +1795,7 @@ class SettingsWindow:
         checked = int(autostart_enabled())
         if win32gui.SendMessage(self.auto, win32con.BM_GETCHECK, 0, 0) != checked:
             win32gui.SendMessage(self.auto, win32con.BM_SETCHECK, checked, 0)
+        win32gui.SendMessage(self.trim, win32con.BM_SETCHECK, int("trim" in config), 0)
         win32gui.SendMessage(self.lang, win32con.CB_SETCURSEL, list(LANGUAGE_IDS.values()).index(config["language"]), 0)
         hidden = self.visible_rows(status)
         layout = (tuple(sorted(hidden)), status == "busy", win32gui.GetWindowText(self.lowmem), bool(hotkey))
@@ -1846,6 +1865,9 @@ class SettingsWindow:
                 self.message(tr("set_autostart_fail", error=e), win32con.MB_OK | win32con.MB_ICONWARNING)
             else:
                 self.say(tr("n_auto"))
+        elif cid == self.ID_TRIM:
+            if self.saved(self.tray.set_trim, bool(win32gui.SendMessage(self.trim, win32con.BM_GETCHECK, 0, 0))):
+                self.say(tr("n_model"))
         elif cid == self.ID_LANG and code == win32con.CBN_SELCHANGE:
             index = win32gui.SendMessage(self.lang, win32con.CB_GETCURSEL, 0, 0)
             if not self.saved(self.tray.set_language, list(LANGUAGE_IDS.values())[index]):
@@ -2164,6 +2186,9 @@ class Tray:
         update_config(model=key)
         note = "" if os.path.exists(model_path(key)) else tr("next_download", size=model_size(key))
         self.set_tip(tr("tip"), balloon=tr("quality", model=tr(key)) + note)
+
+    def set_trim(self, on):
+        update_config(trim=on or None)
 
     def set_model_dir(self, path):
         update_config(model_dir=path or None)
