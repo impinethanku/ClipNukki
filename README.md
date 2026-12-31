@@ -83,8 +83,8 @@ ClipNukki removes backgrounds on your PC. It doesn't upload your images or save 
 | PowerPoint 16 | Kept |
 | Word 16 | Kept |
 | Discord for Windows | Kept |
-| Illustrator | Not kept (pastes on a white background) |
-| Premiere | Paste is unavailable (tried in a new project without a sequence) |
+| Illustrator 30.8.2 | Not kept (pastes on a white background) |
+| Premiere Pro 26.5.2 | Paste is unavailable (tried in a new project without a sequence) |
 | KakaoTalk, Figma | Not tested |
 
 ## Settings
