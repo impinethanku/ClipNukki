@@ -1105,7 +1105,9 @@ class HotkeyTest(unittest.TestCase):
             self.tray.set_hotkey(self.CTRL_SHIFT_N)
             held.assert_called_with(ord("N"))
             self.windll.user32.SetTimer.assert_called_once_with(1, self.tray.HELD_TIMER, 30, None)
+            held.reset_mock()
             self.tray.on_timer(1, 0, self.tray.HELD_TIMER, 0)
+            held.assert_called_with(ord("N"))
             self.tray.on_hotkey(1, 0, 0, 0)
             self.tray.run_job.assert_not_called()
             held.return_value = 0

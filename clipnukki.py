@@ -2349,6 +2349,8 @@ class Tray:
         if value and value == config.get("hotkey") and self.hotkey_on:
             return
         new_id = 3 - self.hotkey_id  # 전 단축키와 겹치지 않는 번호(1과 2를 번갈아 쓴다)
+        # 누른 채로 등록하면 키 되풀이가 단축키로 들어오므로, 뗄 때까지는 듣지 않는다. 저장하는 사이에 뗄 수 있어 먼저 본다
+        held = bool(value and windll.user32.GetAsyncKeyState(value & 0xFF) & 0x8000)
         if value and not self.register_hotkey(new_id, value):
             raise HotkeyTaken
         try:
@@ -2360,8 +2362,7 @@ class Tray:
         if self.hotkey_on:
             windll.user32.UnregisterHotKey(self.hwnd, self.hotkey_id)
         self.hotkey_id, self.hotkey_on = new_id, bool(value)
-        # 누른 채로 등록하면 키 되풀이가 단축키로 들어오므로, 뗄 때까지는 듣지 않는다
-        self.hotkey_held = bool(value and windll.user32.GetAsyncKeyState(value & 0xFF) & 0x8000)
+        self.hotkey_held = held
         if self.hotkey_held:
             windll.user32.SetTimer(self.hwnd, self.HELD_TIMER, 30, None)
 

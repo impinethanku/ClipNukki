@@ -14,7 +14,9 @@ Left: Standard (Lite model). Right: High quality (General model). Same photo.
 
 ## Download
 
-Get `ClipNukki.exe` from [Releases](https://github.com/impinethanku/ClipNukki/releases/latest) and run it. There is no installer. On the first run the settings window opens by itself, showing whether the model is ready and how to use ClipNukki.
+Get `ClipNukki.exe` from [Releases](https://github.com/impinethanku/ClipNukki/releases/latest) and run it. There is no installer. The first run also downloads a model (214 MiB for Standard), and removing a background uses about 6 GB of memory at its peak, so close other apps first on a PC with 8 GB of RAM or less.
+
+On the first run the settings window opens by itself, showing whether the model is ready and how to use ClipNukki.
 
 Windows may show "Windows protected your PC" because the app isn't code-signed. Click **More info**, then **Run anyway**.
 
@@ -23,6 +25,10 @@ Windows may show "Windows protected your PC" because the app isn't code-signed. 
 1. Copy an image from a browser, a screenshot tool, File Explorer or anywhere else.
 2. Double-click the ClipNukki icon in the tray.
 3. When the "done" notice appears, paste.
+
+If you use it often, set a shortcut in **Settings** and press it instead of double-clicking. No shortcut is set at first.
+
+Don't like the result? Right-click the icon and choose **Copy the original again**. This works until you copy something else.
 
 If you can't see the icon, click the **^** at the right end of the taskbar. Windows 11 hides new tray icons there; drag ClipNukki onto the taskbar to keep it visible.
 
@@ -62,14 +68,22 @@ Images never leave your PC. The internet is used only to download the model the 
 ## What I've checked
 
 - On Windows, with the real clipboard: PNG, DIBV5 and DIB input and output, a WebP file copied in File Explorer, simulated browser copies, and keeping a new copy made during processing.
-- Pasting the result: Photoshop 27.10 keeps the transparent background (it pastes as a new layer).
+- Pasting the result into the apps in the table below.
 - Recovery after an interrupted download, a full disk, a failed settings save, a failed or partial folder move and failed clipboard writes was tested in a separate test setup by simulating each failure, not on a really full disk or with another app locking the clipboard.
+
+| Pasted into | Transparent background |
+|---|---|
+| Photoshop 27.10 | Kept (pastes as a new layer) |
+| PowerPoint 16 | Kept |
+| Word 16 | Kept |
+| Discord for Windows | Kept |
+| KakaoTalk, Figma | Not tested |
 
 ## Settings
 
-Right-click the tray icon and choose **Settings...**. The top of the window says whether the model is ready. If it isn't, **Download now** shows the progress, and if the model can't be downloaded or read, **Try again** appears with the reason (connection, server, disk space, a wrong file on the server, or a model file that can't be read). Below that are the three steps for using ClipNukki and a table that compares the two models by speed, result, download size and memory. If this PC has less memory than the selected model needs plus 2 GB, a red warning appears under the table.
+Right-click the tray icon and choose **Settings...**. The top of the window says whether the model is ready. If it isn't, **Download now** shows the progress, and if the model can't be downloaded or read, **Try again** appears with the reason (connection, server, disk space, a wrong file on the server, or a model file that can't be read). Below that are the three steps for using ClipNukki, where you can set a shortcut (Ctrl, Alt or Shift plus a letter, a number or F1 to F24), and a table that compares the two models by speed, result, download size and memory. If this PC has less memory than the selected model needs plus 2 GB, a red warning appears under the table.
 
-You can also start ClipNukki with Windows and pick the language. The model folder is under **Show advanced settings**. On a small screen the window fits the screen: the upper part scrolls (up and down, and sideways on a narrow screen) and **Close** stays at the bottom. Changes are saved right away, and the window says when each one takes effect. When you change the model folder, models you already downloaded are moved to it, so nothing is downloaded again.
+**Crop empty space** cuts off the empty space left after the background is removed; it is off at first. You can also start ClipNukki with Windows and pick the language. The model folder is under **Show advanced settings**. On a small screen the window fits the screen: the upper part scrolls (up and down, and sideways on a narrow screen) and **Close** stays at the bottom. Changes are saved right away, and the window says when each one takes effect. When you change the model folder, models you already downloaded are moved to it, so nothing is downloaded again.
 
 ![ClipNukki settings](images/settings-en.png)
 
