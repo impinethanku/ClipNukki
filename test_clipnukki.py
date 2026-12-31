@@ -1097,6 +1097,16 @@ class HotkeyTest(unittest.TestCase):
             self.tray.on_hotkey(1, 0, 0, 0)  # 고르는 중에 지금 단축키를 누르면 그대로 두고 끝낸다
         self.assertEqual((self.tray.run_job.call_count, self.window.waiting), (2, None))
 
+    def test_key_still_held_from_choosing_it_does_nothing(self):
+        self.tray.run_job = mock.Mock()
+        with mock.patch.object(app.threading, "Thread", RunNow), mock.patch.object(app.SettingsWindow, "current", None), \
+                mock.patch.object(app.time, "monotonic", side_effect=[50, 51, 51.2]):
+            self.tray.set_hotkey(self.CTRL_SHIFT_N)
+            self.tray.on_hotkey(1, 0, 0, 0)
+            self.tray.run_job.assert_not_called()
+            self.tray.on_hotkey(1, 0, 0, 0)
+        self.tray.run_job.assert_called_once_with()
+
     def test_windows_messages_reach_the_tray(self):
         names = ("RegisterClass", "RegisterWindowMessage", "LoadImage", "Shell_NotifyIcon")
         with mock.patch.multiple(app.win32gui, **{name: mock.Mock(return_value=1) for name in names},

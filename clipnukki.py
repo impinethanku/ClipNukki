@@ -2182,6 +2182,7 @@ class Tray:
     hotkey_id = 1
     hotkey_on = False  # 설정에 적힌 단축키가 지금 등록돼 있는지
     hotkey_notice = False
+    hotkey_set_at = float("-inf")
 
     def __init__(self):
         icon = icon_file()
@@ -2353,6 +2354,7 @@ class Tray:
         if self.hotkey_on:
             windll.user32.UnregisterHotKey(self.hwnd, self.hotkey_id)
         self.hotkey_id, self.hotkey_on = new_id, bool(value)
+        self.hotkey_set_at = time.monotonic()
 
     def on_clipboard(self, hwnd, msg, wparam, lparam):
         current_original()
@@ -2363,6 +2365,8 @@ class Tray:
         if window and window.waiting:  # 새 키를 기다리는데 지금 단축키를 눌렀다. 그대로 두겠다는 뜻이다
             window.stop_waiting()
             return 0
+        if time.monotonic() - self.hotkey_set_at < 1.1:
+            return 0  # 정하면서 누른 키를 아직 안 뗐다. 되풀이 입력은 늦어도 1초 안에 시작한다
         return self.on_tray(hwnd, msg, wparam, win32con.WM_LBUTTONDBLCLK)
 
     def try_save(self, func, *args):
