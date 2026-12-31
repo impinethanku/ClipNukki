@@ -241,8 +241,9 @@ class ModelFileTest(ModelsTestCase):
         window = app.SettingsWindow.__new__(app.SettingsWindow)
         window.radio, window.state = {"lite": 1, "general": 2}, {"lite": 3, "general": 4}
         for hwnd, name in enumerate(("status", "get", "progress", "lowmem", "advanced", "folder", "reset", "change",
-                                     "auto", "lang"), 5):
+                                     "auto", "lang", "how2", "hotkey", "choose", "wait"), 5):
             setattr(window, name, hwnd)
+        window.tray = mock.Mock(hotkey_on=False)
         window.colors, window.layout_key, window.place = {}, None, mock.Mock()
         opened, seen, locked, texts, real = [], [], [], {}, app._stat_key
 
@@ -739,6 +740,149 @@ class TrayTest(unittest.TestCase):
             app.main()
         self.assertEqual(box.call_args[0][1], app.tr("already_running"))
         tray.assert_not_called()
+
+
+class HotkeyTest(unittest.TestCase):
+    CTRL_SHIFT_N, CTRL_ALT_F2 = 6 << 8 | ord("N"), 3 << 8 | app.win32con.VK_F2
+
+    def setUp(self):
+        self.registered, self.taken, self.keys = {}, set(), set()
+
+        def register(hwnd, hotkey_id, mods, vk):
+            self.assertTrue(mods & 0x4000)  # 누르고 있어도 한 번
+            value = (mods & 0xFF) << 8 | vk
+            if value in self.taken or value in self.registered.values():
+                return 0
+            self.registered[hotkey_id] = value
+            return 1
+        self.windll = mock.MagicMock()
+        self.windll.user32.RegisterHotKey.side_effect = register
+        self.windll.user32.UnregisterHotKey.side_effect = lambda hwnd, hotkey_id: self.registered.pop(hotkey_id)
+        self.windll.user32.ToUnicode.return_value = 0
+        self.save = mock.Mock()
+        for patch in (mock.patch.dict(app.config, {"language": "en", "model": "lite"}, clear=True),
+                      mock.patch.object(app, "log", lambda m: None), mock.patch.object(app, "windll", self.windll),
+                      mock.patch.object(app, "save_config", self.save),
+                      mock.patch.object(app.win32gui, "SetFocus"),
+                      mock.patch.object(app.win32api, "GetKeyState", lambda vk: -128 if vk in self.keys else 0)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.tray = app.Tray.__new__(app.Tray)
+        self.tray.hwnd = 1
+        self.window = window = app.SettingsWindow.__new__(app.SettingsWindow)
+        window.hwnd, window.choose, window.tray = 2, 3, self.tray
+        window.refresh, window.say, window.message = mock.Mock(), mock.Mock(), mock.Mock()
+
+    def press(self, *held, key, message=app.win32con.WM_KEYDOWN, repeated=0):
+        self.keys = set(held)
+        return self.window.take_message(mock.Mock(message=message, wParam=key, lParam=repeated << 30, hWnd=2))
+
+    def wait(self):
+        self.window.on_command(2, 0, self.window.ID_HOTKEY, 0)
+        self.assertEqual(self.window.waiting, "hk_press")
+
+    def test_new_key_replaces_the_old_one_at_once(self):
+        ctrl, alt, shift = (key for _, key, _ in app.HOTKEY_MODS)
+        self.wait()
+        self.assertTrue(self.press(ctrl, shift, key=shift))  # 아직 마지막 키를 누르지 않았다
+        self.press(ctrl, shift, key=ord("N"))
+        self.assertIsNone(self.window.waiting)
+        self.assertEqual((list(self.registered.values()), app.config["hotkey"]), ([self.CTRL_SHIFT_N], self.CTRL_SHIFT_N))
+        self.wait()
+        self.press(ctrl, alt, key=app.win32con.VK_F2, message=app.win32con.WM_SYSKEYDOWN)
+        self.assertEqual((list(self.registered.values()), app.config["hotkey"]), ([self.CTRL_ALT_F2], self.CTRL_ALT_F2))
+        self.window.on_command(2, 0, self.window.ID_NO_HOTKEY, 0)
+        self.assertEqual((self.registered, self.tray.hotkey_on), ({}, False))
+        self.assertNotIn("hotkey", app.config)
+
+    def test_old_key_stays_when_the_new_one_cannot_be_used(self):
+        self.tray.set_hotkey(self.CTRL_SHIFT_N)
+        before = dict(self.registered)
+        self.taken.add(self.CTRL_ALT_F2)
+        self.wait()
+        self.press(app.win32con.VK_CONTROL, app.win32con.VK_MENU, key=app.win32con.VK_F2)
+        self.assertEqual(self.window.waiting, "hk_taken")  # 다른 키를 이어서 누를 수 있다
+        self.assertEqual((self.registered, app.config["hotkey"]), (before, self.CTRL_SHIFT_N))
+        self.save.side_effect = PermissionError("locked")
+        self.press(app.win32con.VK_CONTROL, app.win32con.VK_MENU, key=app.win32con.VK_F2 + 1)
+        self.window.message.assert_called_once()
+        self.assertEqual((self.registered, app.config["hotkey"], self.tray.hotkey_on), (before, self.CTRL_SHIFT_N, True))
+        self.window.on_command(2, 0, self.window.ID_NO_HOTKEY, 0)
+        self.assertEqual((self.registered, app.config["hotkey"], self.tray.hotkey_on), (before, self.CTRL_SHIFT_N, True))
+
+    def test_refused_keys(self):
+        con = app.win32con
+        ctrl, alt, shift = con.VK_CONTROL, con.VK_MENU, con.VK_SHIFT
+        self.wait()
+        for held, key, reason in (
+                ((), ord("N"), "hk_need"), ((), con.VK_F2, "hk_need"), ((), con.VK_TAB, "hk_need"),
+                ((shift,), ord("N"), "hk_typing"), ((shift,), ord("1"), "hk_typing"),
+                *(((ctrl,), ord(c), "hk_common") for c in "CVXZAS"),
+                ((alt,), con.VK_F4, "hk_common"), ((shift,), con.VK_F10, "hk_common"),
+                ((ctrl, con.VK_LWIN), ord("K"), "hk_common"),
+                ((alt,), con.VK_TAB, "hk_keys"), ((ctrl,), con.VK_LEFT, "hk_keys"), ((ctrl, shift), 0xBA, "hk_keys")):
+            with self.subTest(held=held, key=key):
+                self.assertTrue(self.press(*held, key=key))
+                self.assertEqual(self.window.waiting, reason)
+        self.windll.user32.ToUnicode.side_effect = lambda vk, scan, state, text, size, flags: setattr(text, "value", "€") or 1
+        self.press(ctrl, alt, key=ord("E"))  # AltGr+E로 글자를 쓰는 자판
+        self.assertEqual(self.window.waiting, "hk_typing")
+        self.assertEqual((self.registered, self.save.called), ({}, False))
+
+    def test_waiting_ends_without_a_change(self):
+        con = app.win32con
+        for name, end in (("esc", lambda: self.press(key=con.VK_ESCAPE)),
+                          ("click", lambda: self.press(key=0, message=con.WM_LBUTTONDOWN)),
+                          ("focus", lambda: self.window.on_killfocus(2, 0, 0, 0)),
+                          ("closed", lambda: self.window.on_destroy(2, 0, 0, 0))):
+            with self.subTest(name):
+                self.wait()
+                self.assertTrue(self.press(key=con.VK_RETURN, repeated=1))  # "정하기"를 누른 엔터가 되풀이된 것
+                self.assertEqual(self.window.waiting, "hk_press")
+                end()
+                self.assertIsNone(self.window.waiting)
+                self.assertFalse(self.press(key=con.VK_TAB))  # 끝난 뒤의 Tab은 원래대로 이동한다
+        self.assertEqual((self.registered, self.save.called), ({}, False))
+
+    def test_key_does_the_same_as_a_double_click(self):
+        self.tray.run_job = mock.Mock()
+        with mock.patch.object(app.threading, "Thread", RunNow), mock.patch.object(app.SettingsWindow, "current", self.window):
+            self.tray.on_tray(1, 0, 0, app.win32con.WM_LBUTTONDBLCLK)
+            self.tray.on_hotkey(1, 0, 0, 0)
+            self.assertEqual(self.tray.run_job.call_count, 2)
+            self.wait()
+            self.tray.on_hotkey(1, 0, 0, 0)  # 고르는 중에 지금 단축키를 누르면 그대로 두고 끝낸다
+        self.assertEqual((self.tray.run_job.call_count, self.window.waiting), (2, None))
+
+    def test_strange_values_in_the_settings_file(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(app, "CONFIG", os.path.join(folder, "c.json")):
+            for value in ("N", -1, 0, True, 1.5, None, [1], ord("N"), 6 << 8, 6 << 8 | 0xFF, 8 << 8 | ord("N"), 10 ** 30,
+                          2 << 8 | ord("C"), self.CTRL_SHIFT_N):
+                with self.subTest(value), open(app.CONFIG, "w", encoding="utf-8") as f:
+                    json.dump({"model": "general", "hotkey": value}, f)
+                cfg = app.load_config()
+                self.assertEqual((cfg["model"], cfg.get("hotkey")), ("general", value if value == self.CTRL_SHIFT_N else None))
+
+    def test_start_and_exit(self):
+        balloons = []
+
+        def start():
+            balloons.clear()
+            names = ("RegisterClass", "RegisterWindowMessage", "CreateWindow", "LoadImage", "PostQuitMessage")
+            with mock.patch.multiple(app.win32gui, **{name: mock.Mock(return_value=1) for name in names}, WNDCLASS=mock.Mock(),
+                                     Shell_NotifyIcon=lambda message, data: balloons.extend(data[6:7])):
+                app.config["hotkey"] = self.CTRL_SHIFT_N
+                tray = app.Tray()
+                tray.on_taskbar(1, 0, 0, 0)  # 탐색기가 다시 시작돼도 알림은 한 번이다
+                on, registered = tray.hotkey_on, dict(self.registered)
+                tray.on_destroy(1, 0, 0, 0)
+            return on, registered
+        self.assertEqual(start(), (True, {1: self.CTRL_SHIFT_N}))
+        self.assertEqual((self.registered, balloons), ({}, []))
+        self.taken.add(self.CTRL_SHIFT_N)
+        self.assertEqual(start(), (False, {}))
+        self.assertEqual(balloons, [app.tr("hk_start", keys="Ctrl+Shift+N")])
+        self.assertEqual(app.config["hotkey"], self.CTRL_SHIFT_N)
 
 
 class AutostartTest(unittest.TestCase):

@@ -71,6 +71,13 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PERSONAL_LNK = "클립보드 누끼.lnk"
 LANGUAGE_IDS = {1006: "auto", 1007: "en", 1008: "ko"}
 IDLE_UNLOAD = 5 * 60
+# 단축키는 설정에 (MOD_ALT 1 | MOD_CONTROL 2 | MOD_SHIFT 4) << 8 | 가상 키 하나의 정수로 적는다
+HOTKEY_MODS = ((2, win32con.VK_CONTROL, "Ctrl"), (1, win32con.VK_MENU, "Alt"), (4, win32con.VK_SHIFT, "Shift"))
+HOTKEY_KEYS = {ord(c): c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"}
+HOTKEY_KEYS.update({win32con.VK_F1 + n: f"F{n + 1}" for n in range(24)})
+# 복사, 저장, 찾기, 창 닫기, 확대 되돌리기처럼 대부분의 앱이 쓰는 짝
+COMMON_HOTKEYS = {2 << 8 | ord(c) for c in "ABCFHINOPRSTUVWXYZ0"} | {6 << 8 | ord(c) for c in "STVZ"} | {
+    1 << 8 | win32con.VK_F4, 2 << 8 | win32con.VK_F4, 4 << 8 | win32con.VK_F10}
 PNG_FORMAT = wcb.RegisterClipboardFormat("PNG")
 
 EN = {
@@ -124,6 +131,20 @@ EN = {
     "how": "How to use",
     "how1": "1. Copy an image (Ctrl+C).",
     "how2": "2. Double-click the ClipNukki icon in the taskbar tray.",
+    "how2_key": "2. Double-click the ClipNukki icon in the taskbar tray, or press {keys}.",
+    "hk_unset": "You can also use a shortcut (optional)  Not set",
+    "hk_set": "Shortcut  {keys}",
+    "hk_off": "Shortcut  {keys}  Not working now",
+    "hk_choose": "Set",
+    "hk_change": "Change",
+    "hk_clear": "Clear",
+    "hk_press": "Press the keys you want. Press Esc to cancel.",
+    "hk_need": "Press it together with Ctrl, Alt, or Shift.",
+    "hk_keys": "Use a letter, a number, or F1 to F24 as the last key.",
+    "hk_typing": "That is used for typing. Try other keys.",
+    "hk_common": "Most apps already use that. Try other keys.",
+    "hk_taken": "Another app is using it, so it can't be set. Try other keys.",
+    "hk_start": "The shortcut {keys} isn't working now. You can change it in settings.",
     "how3": "3. When the \"done\" notice appears, paste (Ctrl+V).",
     "how_tip": "Can't see the icon? Look under ^ at the right end of the taskbar.",
     "s_ready": "Ready. Background removal uses the {model} model.",
@@ -234,6 +255,20 @@ KO = {
     "how": "쓰는 법",
     "how1": "1. 이미지를 복사합니다 (Ctrl+C).",
     "how2": "2. 작업 표시줄 오른쪽의 클립보드 누끼 아이콘을 더블클릭합니다.",
+    "how2_key": "2. 작업 표시줄 오른쪽의 아이콘을 더블클릭하거나 {keys}{particle} 누릅니다.",
+    "hk_unset": "단축키로도 할 수 있어요(선택)  정하지 않음",
+    "hk_set": "단축키  {keys}",
+    "hk_off": "단축키  {keys}  지금 동작하지 않음",
+    "hk_choose": "정하기",
+    "hk_change": "바꾸기",
+    "hk_clear": "지우기",
+    "hk_press": "원하는 키를 누르세요. Esc를 누르면 취소됩니다",
+    "hk_need": "Ctrl, Alt, Shift 가운데 하나와 함께 눌러 주세요",
+    "hk_keys": "마지막 키는 글자, 숫자, F1~F24 가운데 하나로 눌러 주세요",
+    "hk_typing": "글을 쓸 때 누르는 키라 정할 수 없습니다. 다른 키를 눌러 보세요",
+    "hk_common": "이미 널리 쓰는 키라 정할 수 없습니다. 다른 키를 눌러 보세요",
+    "hk_taken": "다른 앱이 쓰고 있어 정할 수 없습니다. 다른 키를 눌러 보세요",
+    "hk_start": "{keys} 단축키가 지금 동작하지 않습니다. 설정에서 다른 키로 바꿀 수 있습니다.",
     "how3": "3. \"누끼 완료\" 알림이 뜨면 붙여 넣습니다 (Ctrl+V).",
     "how_tip": "아이콘이 안 보이면 작업 표시줄 오른쪽의 ^ 안을 확인하세요.",
     "s_ready": "준비됐습니다. {model} 모델로 바로 누끼를 딸 수 있습니다.",
@@ -316,6 +351,31 @@ def log(msg):
         pass  # 기록을 못 남긴다고 하던 일(모델 되돌리기 등)을 멈추지 않는다
 
 
+def hotkey_problem(mods, vk):
+    """단축키로 받지 않는 까닭의 문구 키. 받아도 되면 None."""
+    if not mods:
+        return "hk_need"
+    if vk not in HOTKEY_KEYS:
+        return "hk_keys"
+    if mods == 4 and vk < win32con.VK_F1:
+        return "hk_typing"
+    return "hk_common" if mods << 8 | vk in COMMON_HOTKEYS else None
+
+
+def types_text(mods, vk):
+    """Ctrl+Alt(AltGr)로 글자를 쓰는 자판에서 이 짝이 글자를 내는지. 지금 자판만 본다."""
+    if mods & 3 != 3:
+        return False
+    state, text = (ctypes.c_ubyte * 256)(), ctypes.create_unicode_buffer(8)
+    for bit, key, _ in HOTKEY_MODS:
+        state[key] = 0x80 if mods & bit else 0
+    return windll.user32.ToUnicode(vk, 0, state, text, 8, 4) != 0 and text[0] >= " "  # 4: 자판 상태를 바꾸지 않는다
+
+
+def hotkey_text(value):
+    return "+".join([name for bit, _, name in HOTKEY_MODS if value >> 8 & bit] + [HOTKEY_KEYS[value & 0xFF]])
+
+
 def load_config():
     try:
         with open(CONFIG, encoding="utf-8") as f:
@@ -331,6 +391,9 @@ def load_config():
         cfg["language"] = "ko" if PERSONAL_DIR else "auto"
     if not isinstance(cfg.get("model_dir"), str) or not cfg["model_dir"].strip():
         cfg.pop("model_dir", None)
+    hotkey = cfg.get("hotkey")
+    if type(hotkey) is not int or not 0 < hotkey < 8 << 8 or hotkey_problem(hotkey >> 8, hotkey & 0xFF):
+        cfg.pop("hotkey", None)
     return cfg
 
 
@@ -1269,12 +1332,12 @@ def to_front(hwnd):
 class SettingsWindow:
     """트레이 메뉴의 설정 창. 값은 Tray의 set_*와 config.json 하나로 저장한다.
 
-    위에서부터 준비 상태(받기 진행), 쓰는 법, 모델 비교, 자주 쓰는 설정, 고급 설정(접힘), 저장 안내 순서다.
+    위에서부터 준비 상태(받기 진행), 쓰는 법(단축키), 모델 비교, 자주 쓰는 설정, 고급 설정(접힘), 저장 안내 순서다.
     줄(row)마다 보이는지 여부가 바뀌면 place()가 아래 줄을 당기고 창 높이를 맞춘다.
     """
     CLASS = "ClipNukkiSettings"
     ID_LITE, ID_GENERAL, ID_GET, ID_CHANGE, ID_OPEN, ID_DEFAULT, ID_AUTO, ID_LANG, ID_CLOSE = range(2001, 2010)
-    ID_ADVANCED = 2010
+    ID_ADVANCED, ID_HOTKEY, ID_NO_HOTKEY = 2010, 2011, 2012
     TIMER = 1
     WIDTH = 560
     current = None
@@ -1283,6 +1346,7 @@ class SettingsWindow:
     last_note = ""
     last_tone = "ok"
     expanded = False
+    waiting = None  # 새 단축키를 기다리는 동안 그 자리에 보일 문구 키
     # 표 열: (x, 폭) 96 DPI 기준
     COLS = {"name": (28, 112), "speed": (148, 70), "quality": (222, 84), "download": (310, 78),
             "memory": (392, 80), "status": (476, 68)}
@@ -1313,7 +1377,8 @@ class SettingsWindow:
                 (win32con.WM_DESTROY, "on_destroy"), (win32con.WM_NCDESTROY, "on_ncdestroy"),
                 (win32con.WM_CLOSE, "on_close"), (win32con.WM_CTLCOLORSTATIC, "on_color"),
                 (win32con.WM_VSCROLL, "on_vscroll"), (win32con.WM_MOUSEWHEEL, "on_wheel"),
-                (win32con.WM_HSCROLL, "on_hscroll"), (0x020E, "on_hwheel"))}  # WM_MOUSEHWHEEL
+                (win32con.WM_HSCROLL, "on_hscroll"), (win32con.WM_KILLFOCUS, "on_killfocus"),
+                (0x020E, "on_hwheel"))}  # WM_MOUSEHWHEEL
             win32gui.RegisterClass(wc)
             # 스크롤되는 위쪽 영역. 안의 컨트롤 알림은 창으로 넘긴다.
             pc = win32gui.WNDCLASS()
@@ -1413,11 +1478,20 @@ class SettingsWindow:
         self.get = self.add("BUTTON", "", self.ID_GET, 60, 0, 190, 28, win32con.BS_PUSHBUTTON | tab | grp)
         self.progress = self.add("msctls_progress32", "", 0, 262, 7, W - 278, 14)
         self.separator()
-        self.row("how", 106)
+        self.row("how", 62)
         self.label(tr("how"), 16, 0, W - 32, bold=True)
-        for i in (1, 2, 3):
-            self.label(tr(f"how{i}"), 28, 2 + i * 20, W - 44)
-        self.label(tr("how_tip"), 28, 84, W - 44, color="gray")
+        self.label(tr("how1"), 28, 22, W - 44)
+        self.how2 = self.label("", 28, 42, W - 44)
+        self.row("hotkey", 34)
+        self.hotkey = self.label("", 40, 6, W - 252)
+        self.choose = self.add("BUTTON", "", self.ID_HOTKEY, W - 204, 0, 90, 28, win32con.BS_PUSHBUTTON | tab | grp)
+        self.clear = self.add("BUTTON", tr("hk_clear"), self.ID_NO_HOTKEY, W - 106, 0, 90, 28,
+                              win32con.BS_PUSHBUTTON | tab)
+        self.row("hotkey_wait", 34)
+        self.wait = self.label("", 40, 6, W - 56)
+        self.row("how3", 44)
+        self.label(tr("how3"), 28, 0, W - 44)
+        self.label(tr("how_tip"), 28, 22, W - 44, color="gray")
         self.separator()
         self.row("model", 100)
         self.label(tr("set_quality"), 16, 0, W - 32, bold=True)
@@ -1474,6 +1548,7 @@ class SettingsWindow:
             hidden.add("action")
         if not self.lowmem_text():
             hidden.add("lowmem")
+        hidden.add("hotkey" if self.waiting else "hotkey_wait")
         if not SettingsWindow.expanded:
             hidden.add("adv")
         return hidden
@@ -1532,7 +1607,7 @@ class SettingsWindow:
         for row in self.rows:
             show = row["name"] not in hidden
             for hwnd, x, dy, w, h in row["items"]:
-                on = show and (hwnd != self.progress or progress_on)
+                on = show and (hwnd != self.progress or progress_on) and (hwnd != self.clear or "hotkey" in config)
                 if show:
                     x_px, w_px = scale(x) - self.hscroll, scale(w)
                     if row["pinned"]:
@@ -1683,6 +1758,16 @@ class SettingsWindow:
             self.set_text(self.get, tr("b_get", size=model_size(key)))
         win32gui.EnableWindow(self.get, not busy_any and not _moving.is_set() and status != "have")
         win32gui.SendMessage(self.progress, 0x0402, percent if status == "busy" else 0, 0)  # PBM_SETPOS
+        hotkey = config.get("hotkey")
+        key_name = hotkey_text(hotkey) if hotkey else ""
+        working = self.tray.hotkey_on
+        particle = "을" if key_name[-1:] in "LMNR013678" else "를"  # 읽었을 때 받침으로 끝나는 글자와 숫자
+        self.set_text(self.how2, tr("how2_key" if working else "how2", keys=key_name, particle=particle))
+        self.colors[self.hotkey] = "warn" if hotkey and not working else "status"
+        self.set_text(self.hotkey, tr(("hk_set" if working else "hk_off") if hotkey else "hk_unset", keys=key_name))
+        self.set_text(self.choose, tr("hk_change" if hotkey else "hk_choose"))
+        self.colors[self.wait] = "status" if self.waiting == "hk_press" else "warn"
+        self.set_text(self.wait, tr(self.waiting or "hk_press"))
         self.set_text(self.lowmem, self.lowmem_text())
         self.set_text(self.advanced, tr("adv_hide" if SettingsWindow.expanded else "adv_show"))
         self.set_text(self.folder, models_dir())
@@ -1694,7 +1779,7 @@ class SettingsWindow:
             win32gui.SendMessage(self.auto, win32con.BM_SETCHECK, checked, 0)
         win32gui.SendMessage(self.lang, win32con.CB_SETCURSEL, list(LANGUAGE_IDS.values()).index(config["language"]), 0)
         hidden = self.visible_rows(status)
-        layout = (tuple(sorted(hidden)), status == "busy", win32gui.GetWindowText(self.lowmem))
+        layout = (tuple(sorted(hidden)), status == "busy", win32gui.GetWindowText(self.lowmem), bool(hotkey))
         if layout != self.layout_key:
             self.layout_key = layout
             self.place(hidden, status == "busy")
@@ -1731,6 +1816,15 @@ class SettingsWindow:
             self.start_download()
         elif cid == self.ID_ADVANCED:
             SettingsWindow.expanded = not SettingsWindow.expanded
+        elif cid == self.ID_HOTKEY:
+            # 버튼이 숨으므로 창이 직접 초점을 받는다. 창이 초점을 잃으면 on_killfocus가 취소한다.
+            win32gui.SetFocus(self.hwnd)
+            self.waiting = "hk_press"
+        elif cid == self.ID_NO_HOTKEY:
+            if self.saved(self.tray.set_hotkey, None):
+                self.say(tr("n_language"))
+            self.refresh()
+            win32gui.SetFocus(self.choose)
         elif cid == self.ID_CHANGE:
             self.change_folder()
         elif cid == self.ID_DEFAULT:
@@ -1766,6 +1860,57 @@ class SettingsWindow:
             win32gui.DestroyWindow(self.hwnd)
             return 0
         self.refresh()
+        return 0
+
+    def take_message(self, msg):
+        """단축키를 기다리는 동안 메시지 루프가 먼저 묻는다. True면 다 쓴 키라 Tab 이동이나 버튼으로 보내지 않는다."""
+        if not self.waiting:
+            return False
+        if msg.message in (win32con.WM_LBUTTONDOWN, win32con.WM_RBUTTONDOWN, win32con.WM_MBUTTONDOWN,
+                           win32con.WM_NCLBUTTONDOWN, win32con.WM_NCRBUTTONDOWN):
+            self.stop_waiting()
+            return False
+        if not win32con.WM_KEYFIRST <= msg.message <= win32con.WM_KEYLAST:
+            return False
+        # 누르고 있어 되풀이된 키(30번 비트)는 보지 않는다. 엔터로 "정하기"를 눌렀을 때 그 엔터가 바로 들어온다.
+        if msg.message in (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN) and not msg.lParam & 1 << 30:
+            vk = msg.wParam
+            if vk == win32con.VK_PROCESSKEY:  # 한글 입력기가 먼저 가져간 키
+                vk = windll.imm32.ImmGetVirtualKey(msg.hWnd)
+            self.on_key(vk)
+        return True
+
+    def on_key(self, vk):
+        if vk in (win32con.VK_CONTROL, win32con.VK_MENU, win32con.VK_SHIFT, win32con.VK_LWIN, win32con.VK_RWIN):
+            return
+        mods = sum(bit for bit, key, _ in HOTKEY_MODS if win32api.GetKeyState(key) < 0)
+        if vk == win32con.VK_ESCAPE and not mods:
+            self.stop_waiting()
+            return
+        if win32api.GetKeyState(win32con.VK_LWIN) < 0 or win32api.GetKeyState(win32con.VK_RWIN) < 0:
+            problem = "hk_common"
+        else:
+            problem = hotkey_problem(mods, vk) or ("hk_typing" if types_text(mods, vk) else None)
+        if not problem:
+            try:
+                if self.saved(self.tray.set_hotkey, mods << 8 | vk):
+                    self.say(tr("n_language"))
+                self.stop_waiting()
+                return
+            except HotkeyTaken:
+                problem = "hk_taken"
+        self.waiting = problem
+        self.refresh()
+
+    def stop_waiting(self):
+        self.waiting = None
+        self.refresh()
+        win32gui.SetFocus(self.choose)
+
+    def on_killfocus(self, hwnd, msg, wparam, lparam):
+        if self.waiting:
+            self.waiting = None
+            self.refresh()
         return 0
 
     def saved(self, func, *args):
@@ -1864,6 +2009,7 @@ class SettingsWindow:
 
     def on_destroy(self, hwnd, msg, wparam, lparam):
         windll.user32.KillTimer(hwnd, self.TIMER)
+        self.waiting = None
         return 0
 
     def on_ncdestroy(self, hwnd, msg, wparam, lparam):
@@ -1901,8 +2047,15 @@ def icon_file():
     return icon
 
 
+class HotkeyTaken(Exception):
+    pass
+
+
 class Tray:
     ICON_TIMER = 1
+    hotkey_id = 1
+    hotkey_on = False  # 설정에 적힌 단축키가 지금 등록돼 있는지
+    hotkey_notice = False
 
     def __init__(self):
         icon = icon_file()
@@ -1917,12 +2070,16 @@ class Tray:
             win32gui.RegisterWindowMessage("TaskbarCreated"): self.on_taskbar,
             win32con.WM_TIMER: self.on_timer,
             win32con.WM_COMMAND: self.on_command,
+            win32con.WM_HOTKEY: self.on_hotkey,
             win32con.WM_DESTROY: self.on_destroy,
         }
         win32gui.RegisterClass(wc)
         self.hwnd = win32gui.CreateWindow(wc.lpszClassName, APP, 0, 0, 0, 0, 0, 0, 0, wc.hInstance, None)
         self.hicon = win32gui.LoadImage(wc.hInstance, icon, win32con.IMAGE_ICON, 0, 0,
                                         win32con.LR_LOADFROMFILE | win32con.LR_DEFAULTSIZE)
+        if "hotkey" in config:
+            self.hotkey_on = self.register_hotkey(self.hotkey_id, config["hotkey"])
+            self.hotkey_notice = not self.hotkey_on
         self.show_icon()
 
     def prepare_models(self):
@@ -1938,6 +2095,9 @@ class Tray:
         # 올리기가 시간 초과로 실패해도 실제로는 올라가 있을 수 있어, 고치기가 되면 이미 있는 것으로 본다
         if self.set_tip(None, add=True) or self.set_tip(None):
             windll.user32.KillTimer(self.hwnd, self.ICON_TIMER)
+            if self.hotkey_notice:  # 켤 때 단축키를 등록하지 못했다. 아이콘이 있어야 알림이 떠서 여기서 한 번 알린다
+                self.hotkey_notice = False
+                self.set_tip(None, balloon=tr("hk_start", keys=hotkey_text(config["hotkey"])), settings=True)
         else:
             windll.user32.SetTimer(self.hwnd, self.ICON_TIMER, 5000, None)
 
@@ -2023,6 +2183,36 @@ class Tray:
             update_config(language=language)
             self.set_tip(tr("tip"))
 
+    def register_hotkey(self, hotkey_id, value):
+        ok = bool(windll.user32.RegisterHotKey(self.hwnd, hotkey_id, value >> 8 | 0x4000, value & 0xFF))  # MOD_NOREPEAT
+        if not ok:
+            log(f"could not register shortcut {hotkey_text(value)}")
+        return ok
+
+    def set_hotkey(self, value):
+        """새 단축키를 먼저 등록해 보고, 저장까지 되면 전 것을 푼다. 등록이 안 되면 HotkeyTaken. None은 지우기."""
+        if value and value == config.get("hotkey") and self.hotkey_on:
+            return
+        new_id = 3 - self.hotkey_id  # 전 단축키와 겹치지 않는 번호(1과 2를 번갈아 쓴다)
+        if value and not self.register_hotkey(new_id, value):
+            raise HotkeyTaken
+        try:
+            update_config(hotkey=value)
+        except OSError:
+            if value:
+                windll.user32.UnregisterHotKey(self.hwnd, new_id)
+            raise
+        if self.hotkey_on:
+            windll.user32.UnregisterHotKey(self.hwnd, self.hotkey_id)
+        self.hotkey_id, self.hotkey_on = new_id, bool(value)
+
+    def on_hotkey(self, hwnd, msg, wparam, lparam):
+        window = SettingsWindow.current
+        if window and window.waiting:  # 새 키를 기다리는데 지금 단축키를 눌렀다. 그대로 두겠다는 뜻이다
+            window.stop_waiting()
+            return 0
+        return self.on_tray(hwnd, msg, wparam, win32con.WM_LBUTTONDBLCLK)
+
     def try_save(self, func, *args):
         """트레이 메뉴에서 바꿀 때. 저장 실패는 알림으로 알린다."""
         try:
@@ -2095,6 +2285,8 @@ class Tray:
         return 0
 
     def on_destroy(self, hwnd, msg, wparam, lparam):
+        if self.hotkey_on:
+            windll.user32.UnregisterHotKey(self.hwnd, self.hotkey_id)
         try:
             win32gui.Shell_NotifyIcon(win32gui.NIM_DELETE, (self.hwnd, 0))
         except pywintypes.error as e:
@@ -2127,6 +2319,8 @@ def main():
     msg = wintypes.MSG()
     while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
         current = SettingsWindow.current
+        if current and user32.IsWindow(current.hwnd) and current.take_message(msg):
+            continue
         if current and user32.IsWindow(current.hwnd) and user32.IsDialogMessageW(current.hwnd, ctypes.byref(msg)):
             if msg.message == win32con.WM_KEYDOWN and msg.wParam == win32con.VK_TAB:
                 current.on_focus_change(user32.GetFocus())
