@@ -11,6 +11,7 @@ import io
 import shutil
 import json
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -32,7 +33,7 @@ import win32gui
 import winerror
 from win32com.shell import shell, shellcon
 import pythoncom
-from PIL import BmpImagePlugin, Image, ImageChops, ImageDraw, ImageOps
+from PIL import BmpImagePlugin, Image, ImageChops, ImageDraw, ImageOps, UnidentifiedImageError
 
 APP = "ClipNukki"
 DATA = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), APP)
@@ -89,13 +90,17 @@ EN = {
     "download_percent": "Downloading {model}: {percent}% ({size})",
     "download": "Downloading {model} ({size})",
     "download_failed": "Could not download the model. Check your Internet connection and try again.",
+    "download_started": "Downloading the {model} model ({size}) first. Background removal starts when it finishes.",
     "bad_model": "The downloaded model is damaged. Try again.",
     "loading": "Loading model",
     "working": "Removing background",
+    "busy_run": "Still removing the background. You'll get a notice when it's done.",
+    "already_running": "ClipNukki is already running. Look for its icon in the taskbar tray, or under ^ at the right end of the taskbar.",
     "clipboard_error": "Could not open the clipboard. Try again.",
     "clipboard_changed": "The clipboard changed during processing. Your newer copy was kept.",
     "no_image": "No image on the clipboard. Copy an image and try again.",
-    "skipped": "The image already had a transparent background. Its pixels were kept.",
+    "bad_image": "Could not read this image. It may be damaged or too large. Try another image.",
+    "skipped": "The image already has a transparent background, so the clipboard was left as it is.",
     "done": "Background removed in {seconds:.1f}s. You can paste the result.",
     "memory": "Out of memory. Close other apps or switch to Standard.",
     "error": "Failed: {error}",
@@ -125,7 +130,9 @@ EN = {
     "s_missing": "The {model} model isn't downloaded yet. Download it now, or it downloads the first time you use ClipNukki.",
     "s_busy": "Downloading the {model} model: {percent}% of {size}",
     "s_fail_net": "Could not download the {model} model. Check your Internet connection and try again.",
-    "s_fail_bad": "The downloaded {model} model was damaged and was deleted. Try again.",
+    "s_fail_server": "The server could not provide the {model} model. Try again later. If it keeps failing, check for a new version of ClipNukki.",
+    "s_fail_bad": "The file from the server isn't the {model} model this version needs. If trying again doesn't help, check for a new version of ClipNukki.",
+    "s_fail_read": "Could not read the {model} model file. Another program may be using it. Try again in a moment.",
     "s_fail_other": "Could not download the {model} model: {error}",
     "b_get": "Download now ({size})",
     "b_retry": "Try again",
@@ -136,11 +143,14 @@ EN = {
     "st_missing": "Not yet",
     "st_busy": "{percent}%",
     "st_failed": "Failed",
+    "st_unread": "Can't read",
     "st_damaged": "Damaged",
     "s_damaged": "The {model} model file is damaged. Download it again.",
     "s_fail_disk": "Not enough disk space for the {model} model ({size}). Free up space or choose another model folder under advanced settings.",
+    "s_fail_disk_old": "Not enough disk space for the {model} model ({size}). Free up space, change the model folder, or delete the old model files (.old) this app left there if not needed.",
     "checking": "Checking the model file",
     "disk_full": "Not enough disk space to download the model ({need} needed).",
+    "disk_full_old": "Not enough disk space to download the model ({need} needed). If you don't need them, you can delete the old model files (.old) this app left in the model folder.",
     "move_disk": "Not enough space in the new folder ({need} needed).",
     "clip_partial": "Background removed, but only some clipboard formats could be written. Some apps may paste it without transparency.",
     "clip_restored": "Could not put the result on the clipboard, so the image you copied was put back. Try again.",
@@ -190,13 +200,17 @@ KO = {
     "download_percent": "{model} 모델 내려받는 중 {percent}% ({size})",
     "download": "{model} 모델 내려받는 중 ({size})",
     "download_failed": "모델을 내려받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.",
+    "download_started": "{model} 모델({size})을 먼저 내려받습니다. 끝나면 이어서 누끼를 땁니다.",
     "bad_model": "내려받은 모델이 손상됐습니다. 다시 시도해 주세요.",
     "loading": "모델 불러오는 중",
     "working": "누끼 따는 중",
+    "busy_run": "아직 누끼를 따는 중입니다. 끝나면 알려 드립니다.",
+    "already_running": "클립보드 누끼가 이미 켜져 있습니다. 작업 표시줄 오른쪽이나 ^ 안에서 아이콘을 찾아 주세요.",
     "clipboard_error": "클립보드를 열 수 없습니다. 다시 시도해 주세요.",
     "clipboard_changed": "처리 중에 클립보드가 바뀌어 새로 복사한 내용을 유지했습니다.",
     "no_image": "클립보드에 이미지가 없습니다. 이미지를 복사한 뒤 다시 눌러 주세요.",
-    "skipped": "이미 배경이 투명해 이미지의 픽셀을 그대로 유지했습니다.",
+    "bad_image": "이미지를 읽을 수 없습니다. 손상됐거나 너무 클 수 있습니다. 다른 이미지로 다시 시도해 주세요.",
+    "skipped": "이미 배경이 투명해 클립보드를 그대로 두었습니다.",
     "done": "누끼 완료. 붙여 넣으면 됩니다 ({seconds:.1f}초).",
     "memory": "메모리가 부족합니다. 다른 프로그램을 닫거나 기본 품질로 바꿔 보세요.",
     "error": "실패: {error}",
@@ -226,7 +240,9 @@ KO = {
     "s_missing": "{model} 모델을 아직 받지 않았습니다. 지금 받거나, 첫 누끼 때 자동으로 받습니다.",
     "s_busy": "{model} 모델을 받는 중입니다. {percent}% ({size})",
     "s_fail_net": "{model} 모델을 받지 못했습니다. 인터넷 연결을 확인하고 다시 받아 주세요.",
-    "s_fail_bad": "받은 {model} 모델 파일이 손상돼 지웠습니다. 다시 받아 주세요.",
+    "s_fail_server": "서버에서 {model} 모델을 받을 수 없습니다. 잠시 뒤 다시 받아 보고, 계속 안 되면 ClipNukki 새 버전을 확인해 주세요.",
+    "s_fail_bad": "서버의 파일이 이 버전에 맞는 {model} 모델이 아닙니다. 다시 받아도 안 되면 ClipNukki 새 버전을 확인해 주세요.",
+    "s_fail_read": "{model} 모델 파일을 읽을 수 없습니다. 다른 프로그램이 쓰는 중일 수 있으니 잠시 뒤 다시 시도해 주세요.",
     "s_fail_other": "{model} 모델을 받지 못했습니다: {error}",
     "b_get": "지금 받기 ({size})",
     "b_retry": "다시 받기",
@@ -237,11 +253,14 @@ KO = {
     "st_missing": "안 받음",
     "st_busy": "{percent}%",
     "st_failed": "받지 못함",
+    "st_unread": "못 읽음",
     "st_damaged": "손상됨",
     "s_damaged": "{model} 모델 파일이 손상됐습니다. 다시 받아 주세요.",
     "s_fail_disk": "디스크 공간이 부족해 {model} 모델({size})을 받지 못했습니다. 공간을 비우거나 고급 설정에서 다른 저장 위치를 고르세요.",
+    "s_fail_disk_old": "디스크 공간이 부족해 {model} 모델({size})을 받지 못했습니다. 공간을 비우거나 저장 위치를 바꾸세요. 모델 폴더에 이 앱이 남긴 옛 모델 파일(.old)은 필요 없으면 지우세요.",
     "checking": "모델 파일 확인 중",
     "disk_full": "디스크 공간이 부족해 모델을 받지 못했습니다({need} 필요).",
+    "disk_full_old": "디스크 공간이 부족해 모델을 받지 못했습니다({need} 필요). 모델 폴더에 이 앱이 남긴 옛 모델 파일(.old)은 필요 없으면 지워도 됩니다.",
     "move_disk": "새 폴더에 공간이 부족합니다({need} 필요).",
     "clip_partial": "누끼는 땄지만 클립보드에 일부 형식만 넣었습니다. 붙여 넣는 프로그램에 따라 투명 배경이 안 될 수 있습니다.",
     "clip_restored": "결과를 클립보드에 넣지 못해, 복사했던 이미지를 다시 넣어 두었습니다. 다시 시도해 주세요.",
@@ -280,6 +299,7 @@ _session = None
 _session_key = None
 _session_lock = threading.Lock()
 _busy = threading.Lock()
+_job = "busy_run"  # _busy를 잡은 일의 안내 문구 키. 잡은 쪽이 바로 적는다
 _unload_timer = None
 _download_lock = threading.Lock()
 _downloading = {}
@@ -371,7 +391,7 @@ def model_path(key):
         model_name = os.path.splitext(model["file"])[0]
         for directory in (os.path.join(rembg_home, "models", model_name), legacy_home):
             cached = os.path.join(os.path.expanduser(directory), model["file"])
-            if os.path.isfile(cached) and quick_check(key, cached) in ("ok", "unknown"):
+            if os.path.isfile(cached) and quick_check(key, cached) in ("ok", "unknown", "unread"):
                 return cached
     return os.path.join(models_dir(), model["file"])
 
@@ -404,6 +424,10 @@ class DownloadError(RuntimeError):
         self.kind = kind
 
 
+def unread_error(key):
+    return DownloadError(tr("s_fail_read", model=tr("name_" + key)), "read")
+
+
 # 모델 검사 기록. 해시(md5)는 처음 한 번만 계산하고, 그때의 크기와 수정 시각을 적어 둔다.
 # 다음부터는 크기와 수정 시각이 같으면 해시를 다시 계산하지 않는다(파일이 바뀌면 다시 검사).
 _verified = None
@@ -415,10 +439,10 @@ def _verified_db():
     if _verified is None:
         try:
             with open(VERIFIED, encoding="utf-8") as f:
-                _verified = json.load(f)
-            if not isinstance(_verified, dict):
-                _verified = {}
-        except (OSError, ValueError):
+                data = json.load(f)
+            # 망가진 값은 버린다. 그 파일은 다음에 쓸 때 다시 검사해 새로 적는다.
+            _verified = {k: v for k, v in data.items() if isinstance(v, dict) and isinstance(v.get("ok"), bool)}
+        except (OSError, ValueError, AttributeError):
             _verified = {}
     return _verified
 
@@ -453,14 +477,22 @@ def forget_model(path):
             _save_verified()
 
 
-def quick_check(key, path):
-    """'ok' 검사한 정상 파일, 'unknown' 크기는 맞지만 아직 해시를 안 본 파일, 'bad' 손상, 'missing' 없음. 해시는 계산하지 않는다."""
+def quick_check(key, path, read=True):
+    """'ok' 검사한 정상 파일, 'unknown' 크기는 맞지만 아직 해시를 안 본 파일, 'bad' 내용이 다름, 'unread' 못 읽음, 'missing' 없음.
+
+    해시는 계산하지 않는다. 첫 1바이트만 읽어 보므로 뒤쪽만 못 읽는 파일은 가려내지 못한다.
+    read가 False면 파일을 열지 않고 크기와 시각만 본다."""
     try:
         stat = _stat_key(path)
-    except OSError:
+        if stat[0] != MODELS[key]["bytes"]:
+            return "bad"
+        if read:
+            with open(path, "rb") as f:
+                f.read(1)
+    except (FileNotFoundError, NotADirectoryError):
         return "missing"
-    if stat[0] != MODELS[key]["bytes"]:
-        return "bad"
+    except OSError:
+        return "unread"
     with _verified_lock:
         rec = _verified_db().get(os.path.normcase(path))
     if rec and rec.get("stat") == stat:
@@ -469,11 +501,12 @@ def quick_check(key, path):
 
 
 def verify_model(key, path):
-    """해시로 확인하고 결과를 기록한다(느림: 내려받기 직전, 처음 쓸 때, 옮길 때만)."""
+    """해시로 확인하고 결과를 기록한다(느림: 내려받기 직전, 처음 쓸 때, 옮길 때만). 못 읽으면 손상으로 보지 않고 None."""
     try:
         ok = md5_of(path) == MODELS[key]["md5"]
-    except OSError:
-        return False
+    except OSError as e:
+        log(f"could not read model {path}: {e!r}")
+        return None
     record_model(path, ok)
     if not ok:
         log(f"model damaged: {path}")
@@ -483,7 +516,7 @@ def verify_model(key, path):
 def check_model(key, path):
     st = quick_check(key, path)
     if st == "unknown":
-        st = "ok" if verify_model(key, path) else "bad"
+        st = {True: "ok", False: "bad", None: "unread"}[verify_model(key, path)]
     return st
 
 
@@ -491,15 +524,67 @@ def own_model_path(key):
     return os.path.join(models_dir(), MODELS[key]["file"])
 
 
-def remove_model(path):
-    """이 앱의 모델 폴더에 있는 손상 파일만 지운다(개인판 rembg 캐시 등 다른 곳의 파일은 건드리지 않음)."""
+def set_aside(path):
+    """내용이 다른 파일을 지우지 않고 옆에 다른 이름(.1.old, .2.old ...)으로 남기고 그 경로를 돌려준다. 실패하면 OSError.
+
+    앱이 받은 파일인지 사용자가 둔 다른 모델인지 확실히 가릴 수 없어서 어느 쪽이든 지우지 않는다."""
+    n = 1
+    while os.path.lexists(f"{path}.{n}.old"):
+        n += 1
+    aside = f"{path}.{n}.old"
+    os.replace(path, aside)
     forget_model(path)
-    if os.path.normcase(os.path.dirname(path)) == os.path.normcase(models_dir()):
-        try:
-            os.remove(path)
-            log(f"removed damaged model {path}")
-        except OSError as e:
-            log(f"could not remove damaged model: {e!r}")
+    log(f"kept a different file as {aside}")
+    return aside
+
+
+def disk_text(name):
+    """디스크 부족 안내의 문구 키. 앱이 남긴 .old 파일이 모델 폴더에 있으면 지워도 된다는 말이 든 것을 고른다."""
+    try:
+        names = os.listdir(models_dir())
+    except OSError:
+        return name
+    # 숫자는 set_aside, 8글자는 clean_leftovers가 붙인 이름이다
+    kept = "|".join(re.escape(m["file"]) for m in MODELS.values())
+    return name + "_old" if any(re.fullmatch(rf"({kept})\.(\d+|[a-z0-9_]{{8}})\.old", n) for n in names) else name
+
+
+def clean_leftovers():
+    """받거나 옮기다 꺼져서 남은 임시 파일을 치운다(앱이 만든 이름만, 지금 모델 폴더에서만).
+
+    쓰는 중인 임시 파일을 지우지 않게 _download_lock을 잡고 부른다."""
+    folder = models_dir()
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for key, m in MODELS.items():
+        dest = os.path.join(folder, m["file"])
+        for name in names:
+            # 가운데 8글자는 tempfile이 붙인 것이다. .part.old는 옛 판이 폴더를 옮길 때 잠시 이름을 바꿔 둔 원래 파일이다.
+            found = re.fullmatch(re.escape(m["file"]) + r"\.[a-z0-9_]{8}\.part(\.old)?", name)
+            path = os.path.join(folder, name)
+            if not found or not os.path.isfile(path):
+                continue
+            try:
+                if found[1] and md5_of(path) != m["md5"]:  # 원래 있던 다른 파일이다. 지우지 않고 이름만 정리한다
+                    os.replace(path, path[:-len(".part.old")] + ".old")
+                    continue
+                if found[1]:
+                    st = check_model(key, dest)
+                    if st == "unread":
+                        continue
+                    if st != "ok":  # 하나 남은 정상 모델이라 제자리로 되돌린다
+                        if st == "bad":
+                            set_aside(dest)
+                        os.replace(path, dest)
+                        record_model(dest, True)
+                        log(f"restored model {dest}")
+                        continue
+                os.remove(path)
+                log(f"removed leftover {path}")
+            except OSError as e:
+                log(f"could not clean {path}: {e!r}")
 
 
 def short_error(e):
@@ -525,24 +610,26 @@ def download_model(key, progress):
         if st == "unknown":
             progress(tr("checking"))
             st = check_model(key, dest)
-        if st == "ok":
-            _download_error.pop(key, None)
-            return dest
-        if st == "bad":
-            remove_model(dest)
-            dest = own_model_path(key)
-            if check_model(key, dest) == "ok":
-                _download_error.pop(key, None)
-                return dest
-            if os.path.exists(dest):
-                remove_model(dest)
+        if st == "bad" and dest != own_model_path(key):
+            dest = own_model_path(key)  # 다른 곳의 파일(개인판 rembg 캐시)은 건드리지 않고 이 앱의 폴더를 쓴다
+            st = check_model(key, dest)
         _download_error.pop(key, None)
+        if st == "ok":
+            return dest
+        if st == "unread":
+            raise unread_error(key)
+        if st == "bad":
+            try:
+                set_aside(dest)
+            except OSError as e:
+                _download_error[key] = ("read", "")
+                raise unread_error(key) from e
         _downloading[key] = 0
         try:
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             free = shutil.disk_usage(os.path.dirname(dest)).free
             if free < m["bytes"] + DISK_MARGIN:
-                raise DownloadError(tr("disk_full", need=model_size(key)), "disk")
+                raise DownloadError(tr(disk_text("disk_full"), need=model_size(key)), "disk")
             return _download(key, m, dest, progress)
         except DownloadError as e:
             _download_error[key] = (e.kind, "")
@@ -565,6 +652,9 @@ def _download(key, m, dest, progress):
                 dir=os.path.dirname(dest), prefix=m["file"] + ".", suffix=".part", delete=False
             ) as f:
                 tmp = f.name
+                if r.length not in (None, m["bytes"]):  # 서버의 파일이 바뀌었다. 끝까지 받을 필요가 없다
+                    log(f"unexpected file on server: {r.length} bytes")
+                    raise DownloadError(tr("s_fail_bad", model=tr("name_" + key)), "bad")
                 done, last = 0, 0
                 for chunk in iter(lambda: r.read(1 << 20), b""):
                     f.write(chunk)
@@ -574,16 +664,21 @@ def _download(key, m, dest, progress):
                     if now - last > 1:
                         last = now
                         progress(tr("download_percent", model=tr(key), size=size, percent=_downloading[key]))
+        except urllib.error.HTTPError as e:
+            log(f"download failed: {e!r}")
+            raise DownloadError(tr("s_fail_server", model=tr("name_" + key)), "server") from e
         except OSError as e:
             log(f"download failed: {e!r}")
             if disk_error(e):
-                raise DownloadError(tr("disk_full", need=size), "disk") from e
+                raise DownloadError(tr(disk_text("disk_full"), need=size), "disk") from e
             raise DownloadError(tr("download_failed"), "net") from e
         if done != m["bytes"]:  # 연결이 끊겨 덜 받은 경우. 손상이 아니라 네트워크 문제로 안내한다
             log(f"download incomplete: {done} of {m['bytes']} bytes")
             raise DownloadError(tr("download_failed"), "net")
         if md5_of(tmp) != m["md5"]:
-            raise DownloadError(tr("bad_model"), "bad")
+            raise DownloadError(tr("s_fail_bad", model=tr("name_" + key)), "bad")
+        if os.path.lexists(dest):  # 받는 사이에 생긴 파일도 덮지 않는다
+            set_aside(dest)
         os.replace(tmp, dest)
         record_model(dest, True)
     finally:
@@ -614,11 +709,13 @@ def move_models(old, new):
         src, dst = os.path.join(old, m["file"]), os.path.join(new, m["file"])
         if not os.path.isfile(src) or same_place(src, dst):
             continue
-        if check_model(key, src) != "ok":
+        src_state, dst_state = check_model(key, src), check_model(key, dst)
+        if src_state == "bad":
             log(f"not moving damaged model {src}")
             continue
-        copy = not (os.path.exists(dst) and check_model(key, dst) == "ok")
-        plan.append((key, src, dst, copy, None))
+        if "unread" in (src_state, dst_state):
+            raise MoveError(tr("s_fail_read", model=tr("name_" + key)))
+        plan.append((key, src, dst, dst_state != "ok", None))
     need = sum(MODELS[k]["bytes"] for k, _, _, copy, _ in plan if copy)
     if need and shutil.disk_usage(new).free < need + DISK_MARGIN:
         raise MoveError(tr("move_disk", need=f"{need / 2 ** 20:.0f} MiB"))
@@ -634,9 +731,8 @@ def move_models(old, new):
                 shutil.copyfile(src, tmp)
                 if md5_of(tmp) != MODELS[key]["md5"]:
                     raise OSError("copied file does not match the model")
-                if os.path.exists(dst):  # 같은 이름의 손상 파일은 옮기기가 끝날 때까지 다른 이름으로 남긴다
-                    os.replace(dst, tmp + ".old")
-                    backup = tmp + ".old"  # 이름 바꾸기에 성공한 뒤에만 되돌릴 대상으로 잡는다
+                if os.path.lexists(dst):
+                    backup = set_aside(dst)
                 os.replace(tmp, dst)
             except OSError:
                 if backup:
@@ -678,15 +774,10 @@ def same_place(a, b):
 
 def finish_move(plan):
     for key, src, dst, copy, backup in plan:
-        # 새 위치에 따로 있는 정상 파일(지우기 직전에 해시 확인)이 있을 때만 옛 파일과 백업을 지운다
+        # 새 위치에 따로 있는 정상 파일(지우기 직전에 해시 확인)이 있을 때만 옛 파일을 지운다
         if same_place(src, dst) or not verify_model(key, dst):
             log(f"kept {src}: new copy missing, damaged or same file")
             continue
-        if backup:
-            try:
-                os.remove(backup)
-            except OSError as e:
-                log(f"could not delete damaged model backup {backup}: {e!r}")
         forget_model(src)
         try:
             os.remove(src)
@@ -695,11 +786,15 @@ def finish_move(plan):
             log(f"copied but could not delete old model {src}: {e!r}")
 
 
-def model_status(key):
-    """('have'|'busy'|'failed'|'damaged'|'missing', percent). 해시는 계산하지 않는다."""
+def model_status(key, read=True):
+    """('have'|'busy'|'failed'|'unread'|'damaged'|'missing', percent). 해시는 계산하지 않는다."""
     if key in _downloading:
         return "busy", _downloading[key]
-    st = quick_check(key, model_path(key))
+    st = quick_check(key, model_path(key), read)
+    if st == "unread":
+        return "unread", 0
+    if st != "bad" and _download_error.get(key, ("",))[0] == "read":  # 옆으로 못 치운 파일이 없어졌거나 정상이 됐다
+        _download_error.pop(key, None)
     if st in ("ok", "unknown"):
         return "have", 100
     if key in _download_error:
@@ -721,6 +816,16 @@ def total_memory_gb():
     return round(st.ullTotalPhys / 2 ** 30)
 
 
+def out_of_memory(e):
+    """onnxruntime은 메모리를 못 잡아도 MemoryError가 아니라 자체 예외를 낸다. 종류로는 다른 오류와 가를 수 없어 문구로 가른다."""
+    # onnxruntime 판이 바뀌어 문구가 달라지거나 목록에 없는 문구면 메모리 부족이 아니라 일반 오류로 나온다.
+    if isinstance(e, MemoryError):
+        return True
+    text = str(e).lower()
+    return type(e).__module__.startswith("onnxruntime") and any(
+        phrase in text for phrase in ("bad allocation", "bad_alloc", "failed to allocate memory"))
+
+
 def get_session(progress):
     global _session, _session_key
     key = config["model"]
@@ -736,22 +841,25 @@ def get_session(progress):
             t = time.time()
             try:
                 _session = ort.InferenceSession(path, sess_options=opts, providers=["CPUExecutionProvider"])
-            except Exception:
-                # 검사 기록 뒤에 파일이 망가졌을 수 있다. 해시로 다시 보고 손상이면 지워서 다음에 새로 받게 한다.
-                if not verify_model(key, path):
-                    remove_model(path)
-                    _download_error[key] = ("bad", "")
-                    raise DownloadError(tr("bad_model"), "bad")
+            except Exception as e:
+                if out_of_memory(e):
+                    raise
+                # 검사 기록 뒤에 파일이 망가졌을 수 있다. 해시로 다시 보고 내용이 다르면 다음에 새로 받게 한다.
+                ok = verify_model(key, path)
+                if ok is None:
+                    raise unread_error(key) from e
+                if not ok:
+                    raise DownloadError(tr("bad_model"), "bad") from e
                 raise
             _session_key = key
             log(f"model {key} ready in {time.time() - t:.1f}s")
         return _session
 
 
-def unload_session(force=False):
+def unload_session():
     global _session, _session_key
     with _session_lock:
-        if _session is None or (_busy.locked() and not force):
+        if _session is None:
             return
         _session = None
         _session_key = None
@@ -760,10 +868,14 @@ def unload_session(force=False):
     log("model unloaded (idle)")
 
 
-def schedule_unload():
-    global _unload_timer
+def cancel_unload():
     if _unload_timer is not None:
         _unload_timer.cancel()
+
+
+def schedule_unload():
+    global _unload_timer
+    cancel_unload()
     _unload_timer = threading.Timer(IDLE_UNLOAD, unload_session)
     _unload_timer.daemon = True
     _unload_timer.start()
@@ -791,12 +903,37 @@ def predict_mask(sess, img):
     return mask.resize(img.size, Image.Resampling.LANCZOS)
 
 
+def gray_to_8bit(img):
+    """16비트 회색조, 32비트 정수, 실수 그림을 밝기 비율대로 8비트로 줄인다(convert는 255가 넘는 값을 잘라 버린다)."""
+    import numpy as np
+    a = np.asarray(img, dtype=np.float64)
+    a = np.where(np.isfinite(a), a, 0)
+    top = a.max()
+    if img.mode.startswith("I;16"):
+        full = 65535
+    elif img.mode == "F" and top <= 16:  # 0~1 그림은 HDR이나 크기 바꾸기로 1을 넘기도 한다. 넘는 만큼은 흰색이 된다
+        full = 1  # 최댓값만으로는 확실하지 않아, 16을 넘는 HDR은 어둡게, 16 이하뿐인 0~255 그림은 밝게 나온다
+    else:  # 정수와 실수 그림은 가장 밝은 값이 파일에 적혀 있지 않아, 담긴 값으로 8비트, 16비트, 그 이상을 가른다
+        full = next((n for n in (255, 65535) if top <= n), top)
+    out = Image.fromarray((np.clip(a / full, 0, 1) * 255 + 0.5).astype("uint8"))
+    clear = img.info.get("transparency")  # PNG가 투명하다고 정한 회색 값
+    if isinstance(clear, int):
+        out.putalpha(Image.fromarray(((a != clear) * 255).astype("uint8")))
+    return out
+
+
 def remove_bg(img, progress):
     img = ImageOps.exif_transpose(img)
+    if img.mode[0] in "IF":
+        img = gray_to_8bit(img)
     if "A" in img.getbands() or "transparency" in img.info:
         img = img.convert("RGBA")
     elif img.mode != "RGB":
         img = img.convert("RGB")
+    if (img.info.get("icc_profile") or b"")[16:20] != b"RGB ":
+        img.info.pop("icc_profile", None)  # CMYK나 회색조용 프로파일은 RGB로 바꾼 결과에 맞지 않는다
+    if img.mode == "RGBA" and not img.getchannel("A").getextrema()[1]:
+        img = img.convert("RGB")  # 알파 칸을 0으로 비워 둔 채 넣는 프로그램이 있다. 전부 0이면 불투명한 이미지로 본다
     if img.mode == "RGBA" and already_transparent(img):
         return img, True
     sess = get_session(progress)
@@ -831,36 +968,60 @@ def open_clipboard(hwnd=0):
         wcb.CloseClipboard()
 
 
-def clipboard_stamp():
+def decode(opener, source):
+    """(끝까지 읽은 이미지 또는 None, 이미지인데 못 읽었는지). 앞부분만 멀쩡한 것도 여기서 걸러야 다음 형식으로 넘어간다."""
     try:
-        owner = wcb.GetClipboardOwner()
-    except pywintypes.error:
-        owner = 0  # 소유자가 없는 클립보드(일부 앱, 창 스테이션이 다른 경우)
-    return wcb.GetClipboardSequenceNumber(), owner
+        img = opener(source)
+        try:
+            img.load()
+        except BaseException:
+            img.close()
+            raise
+        return img, False
+    except MemoryError:
+        raise
+    except UnidentifiedImageError:
+        return None, False
+    except Exception as e:  # Pillow는 망가진 이미지에 OSError 말고도 SyntaxError, struct.error 등 여러 예외를 낸다
+        log(f"could not read image: {e!r}")
+        return None, True
 
 
 def read_clipboard_image():
-    with open_clipboard():
-        for fmt, decoder in ((PNG_FORMAT, Image.open),
-                             (win32con.CF_DIBV5, BmpImagePlugin.DibImageFile),
-                             (win32con.CF_DIB, BmpImagePlugin.DibImageFile)):
-            if not wcb.IsClipboardFormatAvailable(fmt):
-                continue
+    """(이미지, 클립보드 순서 번호, 못 읽은 이미지가 있었는지)"""
+    unreadable = False
+    for fmt, decoder in ((PNG_FORMAT, Image.open),
+                         (win32con.CF_DIBV5, BmpImagePlugin.DibImageFile),
+                         (win32con.CF_DIB, BmpImagePlugin.DibImageFile)):
+        if not wcb.IsClipboardFormatAvailable(fmt):
+            continue
+        with open_clipboard():
             try:
                 data = wcb.GetClipboardData(fmt)
-                img = decoder(io.BytesIO(data))
-                # Rendering may update the sequence number, so read it after GetClipboardData.
-                return img, clipboard_stamp()
-            except (OSError, ValueError, pywintypes.error):
+            except pywintypes.error:
+                unreadable = True
                 continue
-        paths = wcb.GetClipboardData(win32con.CF_HDROP) if wcb.IsClipboardFormatAvailable(win32con.CF_HDROP) else ()
-        stamp = clipboard_stamp()
-    for path in paths:
+            # Rendering may update the sequence number, so read it after GetClipboardData.
+            # 닫힐 때 형식을 만들어 넣는 앱은 그때도 번호가 올라, 새 복사로 보고 결과를 버릴 수 있다(한계).
+            stamp = wcb.GetClipboardSequenceNumber()
+        img, _ = decode(decoder, io.BytesIO(data))
+        if img:
+            return img, stamp, False
+        unreadable = True
+    with open_clipboard():
         try:
-            return Image.open(path), stamp
-        except (OSError, ValueError):
+            paths = wcb.GetClipboardData(win32con.CF_HDROP) if wcb.IsClipboardFormatAvailable(win32con.CF_HDROP) else ()
+        except pywintypes.error:
+            paths, unreadable = (), True
+        stamp = wcb.GetClipboardSequenceNumber()
+    for path in paths:
+        if os.path.isdir(path):
             continue
-    return None, stamp
+        img, damaged = decode(Image.open, path)
+        if img:
+            return img, stamp, False
+        unreadable = unreadable or damaged
+    return None, stamp, unreadable
 
 
 def dibv5_bytes(img):
@@ -896,7 +1057,7 @@ def write_clipboard_image(img, stamp, hwnd):
     dib = dib_bytes_on_white(img)
     with open_clipboard(hwnd):
         # The check and EmptyClipboard share one lock, including after any retry.
-        if not stamp[0] or clipboard_stamp() != stamp:
+        if not stamp or wcb.GetClipboardSequenceNumber() != stamp:
             return "changed"
         saved, missed = snapshot_clipboard()
         global last_restore_dropped_other
@@ -974,12 +1135,14 @@ def snapshot_clipboard():
 
 
 def process_clipboard(hwnd, progress=lambda s: None):
-    img, stamp = read_clipboard_image()
+    img, stamp, unreadable = read_clipboard_image()
     if img is None:
-        return False, tr("no_image")
+        return False, tr("bad_image" if unreadable else "no_image")
     t = time.monotonic()
     with img:
         out, skipped = remove_bg(img, progress)
+    if skipped:
+        return True, tr("skipped")
     result = write_clipboard_image(out, stamp, hwnd)
     if result == "changed":
         return False, tr("clipboard_changed")
@@ -990,8 +1153,6 @@ def process_clipboard(hwnd, progress=lambda s: None):
         return False, tr("clip_lost")
     if result == "partial":
         return True, tr("clip_partial")
-    if skipped:
-        return True, tr("skipped")
     return True, tr("done", seconds=time.monotonic() - t)
 
 
@@ -1021,15 +1182,31 @@ def autostart_target():
     return exe, '"' + os.path.abspath(sys.argv[0]) + '"'
 
 
+def registered_exe():
+    """Run 키에 적힌 실행 파일 경로. 등록돼 있지 않으면 None."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            command = str(winreg.QueryValueEx(k, APP)[0])
+    except OSError:
+        return None
+    return command.split('"')[1] if command.startswith('"') else command
+
+
 def autostart_enabled():
     if PERSONAL_DIR:
         return os.path.isfile(os.path.join(startup_dir(), PERSONAL_LNK))
+    return os.path.isfile(registered_exe() or "")
+
+
+def repair_autostart():
+    """실행 파일을 옮겨 자동 시작에 적힌 옛 경로가 없어졌으면 지금 경로로 고친다. 옛 파일이 아직 있으면 그대로 둔다."""
+    if PERSONAL_DIR or registered_exe() is None or autostart_enabled():
+        return
     try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
-            winreg.QueryValueEx(k, APP)
-        return True
-    except OSError:
-        return False
+        set_autostart(True)
+        log("startup entry updated to the current location")
+    except OSError as e:
+        log(f"could not update startup entry: {e!r}")
 
 
 def set_autostart(on):
@@ -1473,9 +1650,12 @@ class SettingsWindow:
             return tr("s_busy", model=name, percent=percent, size=model_size(key)), "status"
         if status == "have":
             return tr("s_ready", model=name), "ok"
+        if status == "unread":
+            return tr("s_fail_read", model=name), "warn"
         if status == "failed":
             kind, detail = _download_error.get(key, ("net", ""))
-            return tr("s_fail_" + kind, model=name, error=detail, size=model_size(key)), "warn"
+            text = disk_text("s_fail_disk") if kind == "disk" else "s_fail_" + kind
+            return tr(text, model=name, error=detail, size=model_size(key)), "warn"
         if status == "damaged":
             return tr("s_damaged", model=name), "warn"
         return tr("s_missing", model=name), "status"
@@ -1486,18 +1666,18 @@ class SettingsWindow:
 
     def refresh(self):
         key = config["model"]
-        for k in MODELS:
+        states = {k: model_status(k, read=k == key) for k in MODELS}  # 고른 모델만 열어 본다
+        for k, (st, percent) in states.items():
             win32gui.SendMessage(self.radio[k], win32con.BM_SETCHECK, int(key == k), 0)
-            st, percent = model_status(k)
             self.set_text(self.state[k], tr("st_busy", percent=percent) if st == "busy" else tr("st_" + st))
-        status, percent = model_status(key)
+        status, percent = states[key]
         text, tone = self.status_text(key, status, percent)
         self.colors[self.status] = tone
         self.set_text(self.status, text)
         busy_any = bool(_downloading)
         if status == "busy":
             self.set_text(self.get, tr("b_busy"))
-        elif status in ("failed", "damaged"):
+        elif status in ("failed", "unread", "damaged"):
             self.set_text(self.get, tr("b_retry"))
         else:
             self.set_text(self.get, tr("b_get", size=model_size(key)))
@@ -1601,9 +1781,11 @@ class SettingsWindow:
 
     def start_download(self):
         key = config["model"]
+        global _job
         if _downloading or not _busy.acquire(blocking=False):
-            self.message(tr("set_busy_dl"))
+            self.message(busy_text())
             return
+        _job = "set_busy_dl"
         _downloading[key] = 0  # 스레드가 시작되기 전에도 화면이 바로 "받는 중"이 되게
 
         def work():
@@ -1627,7 +1809,7 @@ class SettingsWindow:
                                                 shellcon.BIF_RETURNONLYFSDIRS | 0x40)
             if pidl is None:
                 return
-            new = os.path.normpath(shell.SHGetPathFromIDList(pidl))
+            new = os.path.normpath(shell.SHGetPathFromIDListW(pidl))
             if os.path.normcase(new) == os.path.normcase(old):
                 return
             if not writable_dir(new):
@@ -1650,11 +1832,14 @@ class SettingsWindow:
             self.tray.set_tip(tr("tip"), balloon=text, error=True)
 
         def work():
+            global _job
             # 1) 새 폴더에 복사 2) 설정 저장 3) 옛 파일 정리. 어느 단계에서 실패해도 옛 폴더와 설정은 그대로다.
             with _busy:
+                _job = "set_moving"
                 try:
-                    unload_session(force=True)
-                    plan = move_models(old, target)
+                    unload_session()
+                    with _download_lock:  # 시작할 때의 임시 파일 치우기와 겹치지 않게
+                        plan = move_models(old, target)
                 except Exception as e:
                     log(traceback.format_exc())
                     return fail(e if isinstance(e, MoveError) else short_error(e))
@@ -1692,6 +1877,11 @@ class SettingsWindow:
         return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
 
+def busy_text():
+    """지금 하고 있는 일의 안내. 배경을 지우려고 모델부터 받는 중이면 받는 중이라고 한다."""
+    return tr("set_busy_dl" if _downloading else _job)
+
+
 def writable_dir(path):
     try:
         os.makedirs(path, exist_ok=True)
@@ -1712,15 +1902,20 @@ def icon_file():
 
 
 class Tray:
+    ICON_TIMER = 1
+
     def __init__(self):
         icon = icon_file()
         self.balloon_settings = False
+        self.tip = tr("tip")
+        self.tip_lock = threading.RLock()  # 끝난 작업의 문구가 뒤늦게 다시 올라가지 않게 글 고르기와 올리기를 묶는다
         wc = win32gui.WNDCLASS()
         wc.hInstance = win32api.GetModuleHandle(None)
         wc.lpszClassName = "ClipNukkiTray"
         wc.lpfnWndProc = {
             WM_TRAY: self.on_tray,
             win32gui.RegisterWindowMessage("TaskbarCreated"): self.on_taskbar,
+            win32con.WM_TIMER: self.on_timer,
             win32con.WM_COMMAND: self.on_command,
             win32con.WM_DESTROY: self.on_destroy,
         }
@@ -1728,42 +1923,76 @@ class Tray:
         self.hwnd = win32gui.CreateWindow(wc.lpszClassName, APP, 0, 0, 0, 0, 0, 0, 0, wc.hInstance, None)
         self.hicon = win32gui.LoadImage(wc.hInstance, icon, win32con.IMAGE_ICON, 0, 0,
                                         win32con.LR_LOADFROMFILE | win32con.LR_DEFAULTSIZE)
-        self.set_tip(tr("tip"), add=True)
-        key = config["model"]
-        if not os.path.exists(model_path(key)):
-            self.set_tip(tr("tip"), balloon=tr("welcome", model=tr(key), size=model_size(key)), settings=True)
+        self.show_icon()
+
+    def prepare_models(self):
+        """남은 임시 파일을 치운 뒤, 쓸 모델이 없으면 알린다. 모델 폴더가 끊긴 네트워크면 오래 걸려 따로 돌린다."""
+        with _download_lock:
+            clean_leftovers()
+            key = config["model"]
+            if not os.path.exists(model_path(key)) and not _busy.locked():  # 벌써 쓰기 시작했으면 알릴 필요가 없다
+                self.set_tip(None, balloon=tr("welcome", model=tr(key), size=model_size(key)), settings=True)
+
+    def show_icon(self):
+        """아이콘을 올린다. 못 올렸으면(로그인 직후 탐색기가 바쁠 때 등) 5초 뒤에 다시 한다."""
+        # 올리기가 시간 초과로 실패해도 실제로는 올라가 있을 수 있어, 고치기가 되면 이미 있는 것으로 본다
+        if self.set_tip(None, add=True) or self.set_tip(None):
+            windll.user32.KillTimer(self.hwnd, self.ICON_TIMER)
+        else:
+            windll.user32.SetTimer(self.hwnd, self.ICON_TIMER, 5000, None)
+
+    def on_timer(self, hwnd, msg, wparam, lparam):
+        self.show_icon()
+        return 0
 
     def set_tip(self, tip, add=False, balloon=None, error=False, settings=False):
-        if balloon:
-            self.balloon_settings = settings  # 이 알림을 누르면 설정 창을 연다
+        """아이콘의 글과 알림을 바꾼다. tip이 None이면 지금 글을 그대로 둔다. 됐으면 True."""
         flags = win32gui.NIF_ICON | win32gui.NIF_MESSAGE | win32gui.NIF_TIP
-        data = [self.hwnd, 0, flags, WM_TRAY, self.hicon, tip[:127]]
-        if balloon:
-            data[2] |= win32gui.NIF_INFO
-            data += [balloon, 5000, tr("title"),
-                     win32gui.NIIF_ERROR if error else win32gui.NIIF_INFO]
-        try:
-            win32gui.Shell_NotifyIcon(win32gui.NIM_ADD if add else win32gui.NIM_MODIFY, tuple(data))
-        except pywintypes.error as e:
-            # 탐색기가 다시 시작되는 중이면 실패할 수 있다. 알림만 놓치고 작업은 계속한다.
-            log(f"tray update failed: {e!r}")
+        with self.tip_lock:
+            if tip is not None:
+                self.tip = tip
+            data = [self.hwnd, 0, flags, WM_TRAY, self.hicon, self.tip[:127]]
+            if balloon:
+                self.balloon_settings = settings  # 이 알림을 누르면 설정 창을 연다
+                data[2] |= win32gui.NIF_INFO
+                data += [balloon, 5000, tr("title"),
+                         win32gui.NIIF_ERROR if error else win32gui.NIIF_INFO]
+            try:
+                win32gui.Shell_NotifyIcon(win32gui.NIM_ADD if add else win32gui.NIM_MODIFY, tuple(data))
+                return True
+            except pywintypes.error as e:
+                # 탐색기가 다시 시작되는 중이면 실패할 수 있다. 알림만 놓치고 작업은 계속한다.
+                log(f"tray update failed: {e!r}")
+                return False
 
     def run_job(self):
+        global _job
         if not _busy.acquire(blocking=False):
+            self.set_tip(None, balloon=busy_text())
             return
+        _job = "busy_run"
+        cancel_unload()
+        told = False
+
+        def progress(s):
+            nonlocal told
+            balloon = None
+            if _downloading and not told:  # 몇 분 걸릴 수 있는 내려받기는 시작할 때 한 번 알림으로 알린다
+                told = True
+                key = next(iter(_downloading))
+                balloon = tr("download_started", model=tr("name_" + key), size=model_size(key))
+            self.set_tip(tr("title") + ": " + s, balloon=balloon, settings=True)
+
         try:
-            ok, msg = process_clipboard(self.hwnd, lambda s: self.set_tip(tr("title") + ": " + s))
+            ok, msg = process_clipboard(self.hwnd, progress)
             log(msg)
             self.set_tip(tr("tip"), balloon=msg, error=not ok)
-        except MemoryError:
-            log(traceback.format_exc())
-            self.set_tip(tr("tip"), balloon=tr("memory"), error=True)
         except DownloadError as e:
             log(traceback.format_exc())
             self.set_tip(tr("tip"), balloon=str(e), error=True, settings=True)
         except Exception as e:
             log(traceback.format_exc())
-            self.set_tip(tr("tip"), balloon=tr("error", error=e), error=True)
+            self.set_tip(tr("tip"), balloon=tr("memory") if out_of_memory(e) else tr("error", error=e), error=True)
         finally:
             _busy.release()
             schedule_unload()
@@ -1803,7 +2032,7 @@ class Tray:
             self.set_tip(tr("tip"), balloon=tr("save_fail", error=short_error(e)), error=True)
 
     def on_taskbar(self, hwnd, msg, wparam, lparam):
-        self.set_tip(tr("tip"), add=True)  # 탐색기가 다시 시작되면 아이콘이 사라져 다시 올린다
+        self.show_icon()  # 탐색기가 다시 시작되면 아이콘이 사라져 다시 올린다
         return 0
 
     def on_tray(self, hwnd, msg, wparam, lparam):
@@ -1878,10 +2107,14 @@ def main():
     name = "ClipNukkiSingleInstance" if PERSONAL_DIR else "ClipNukki.Tray.SingleInstance"
     mutex = win32event.CreateMutex(None, False, name)
     if win32api.GetLastError() == winerror.ERROR_ALREADY_EXISTS:
+        win32gui.MessageBox(0, tr("already_running"), tr("title"),
+                            win32con.MB_OK | win32con.MB_ICONINFORMATION | win32con.MB_SETFOREGROUND)
         return
     windll.user32.SetProcessDPIAware()
     first_run = not os.path.exists(CONFIG)
+    repair_autostart()
     tray = Tray()
+    threading.Thread(target=tray.prepare_models, daemon=True).start()
     log("tray started")
     if first_run:
         # 처음 실행이면 준비 상태와 쓰는 법이 보이게 설정 창을 한 번 연다. 다음부터는 열지 않는다.
