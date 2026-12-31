@@ -1116,6 +1116,11 @@ class HotkeyTest(unittest.TestCase):
             self.tray.on_hotkey(1, 0, 0, 0)
             self.tray.set_hotkey(self.CTRL_ALT_F2)  # 이미 뗐으면 바로 듣는다
             self.tray.on_hotkey(1, 0, 0, 0)
+            self.assertEqual(self.tray.run_job.call_count, 2)
+            held.return_value = -0x8000
+            self.save.side_effect = lambda *a: setattr(held, "return_value", 0)  # 저장하는 사이에 뗀다
+            self.tray.set_hotkey(self.CTRL_SHIFT_N)
+            self.tray.on_hotkey(1, 0, 0, 0)  # 그 전에 쌓인 되풀이
         self.assertEqual(self.tray.run_job.call_count, 2)
 
     def test_windows_messages_reach_the_tray(self):

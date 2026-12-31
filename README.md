@@ -14,9 +14,9 @@ Illustrated demo, sped up. The cutout is ClipNukki's actual output. PowerPoint, 
 
 ## Download
 
-Get `ClipNukki.exe` from [Releases](https://github.com/impinethanku/ClipNukki/releases/latest) and run it. There is no installer. The first run also downloads a model (214 MiB for Standard), and removing a background uses about 6 GB of memory at its peak, so close other apps first on a PC with 8 GB of RAM or less.
+Get `ClipNukki.exe` from [Releases](https://github.com/impinethanku/ClipNukki/releases/latest) and run it. There is no installer. ClipNukki downloads its model (214 MiB for Standard) the first time you remove a background, or when you click **Download now** in Settings. Removing a background uses about 6 GB of memory at its peak, so close other apps first on a PC with 8 GB of RAM or less.
 
-On the first run the settings window opens by itself, showing whether the model is ready and how to use ClipNukki.
+The settings window opens by itself the first time you start ClipNukki. It shows whether the model is ready and how to use the app.
 
 Windows may show "Windows protected your PC" because the app isn't code-signed. Click **More info**, then **Run anyway**.
 
@@ -72,10 +72,10 @@ Images never leave your PC. The internet is used only to download the model the 
 ## What I've checked
 
 - On Windows, with the real clipboard: PNG, DIBV5 and DIB input and output, a WebP file copied in File Explorer, simulated browser copies, and keeping a new copy made during processing.
-- Pasting the result into the apps in the table below.
+- Pasting the result into the apps marked **Kept** in the table below.
 - Recovery after an interrupted download, a full disk, a failed settings save, a failed or partial folder move and failed clipboard writes was tested in a separate test setup by simulating each failure, not on a really full disk or with another app locking the clipboard.
 
-| Pasted into | Transparent background |
+| App | Transparent background |
 |---|---|
 | Photoshop 27.10 | Kept (pastes as a new layer) |
 | PowerPoint 16 | Kept |
@@ -85,7 +85,7 @@ Images never leave your PC. The internet is used only to download the model the 
 
 ## Settings
 
-Right-click the tray icon and choose **Settings...**. The top of the window says whether the model is ready. If it isn't, **Download now** shows the progress, and if the model can't be downloaded or read, **Try again** appears with the reason (connection, server, disk space, a wrong file on the server, or a model file that can't be read). Below that are the three steps for using ClipNukki, where you can set a shortcut (Ctrl, Alt or Shift plus a letter, a number or F1 to F24), and a table that compares the two models by speed, result, download size and memory. If this PC has less memory than the selected model needs plus 2 GB, a red warning appears under the table.
+Right-click the tray icon and choose **Settings...**. The top of the window says whether the model is ready. If it isn't, **Download now** shows the progress, and if the model can't be downloaded or read, **Try again** appears with the reason (connection, server, disk space, a wrong file on the server, or a model file that can't be read). Below that are the three steps for using ClipNukki, where you can set a shortcut (one or more of Ctrl, Alt and Shift, plus a letter, a number or F1 to F24; combinations used for typing or common commands, such as Shift+A or Ctrl+C, aren't accepted), and a table that compares the two models by speed, result, download size and memory. If this PC has less memory than the selected model needs plus 2 GB, a red warning appears under the table.
 
 **Crop empty space** cuts off the empty space left after the background is removed; it is off at first. You can also start ClipNukki with Windows and pick the language. The model folder is under **Show advanced settings**. On a small screen the window fits the screen: the upper part scrolls (up and down, and sideways on a narrow screen) and **Close** stays at the bottom. Changes are saved right away, and the window says when each one takes effect. When you change the model folder, models you already downloaded are moved to it, so nothing is downloaded again.
 
