@@ -8,9 +8,7 @@ Copy an image, double-click the ClipNukki icon in the Windows tray, and paste th
 
 "Nukki" comes from the Korean design term 누끼 따기 (nukki ttagi), which means cutting a subject out of its background.
 
-![Same photo, background removed with the Lite model (left) and the General model (right)](images/lite-vs-general.jpg)
-
-Left: Standard (Lite model). Right: High quality (General model). Same photo.
+![Copy a photo, double-click the ClipNukki icon, and paste it with the background gone](images/demo-en.gif)
 
 ## Download
 
@@ -60,6 +58,10 @@ The first run downloads the model you picked. Standard is the default.
 |---|---|---|---|
 | Standard (Lite model, default) | 214 MiB | about 4 s | about 6 GB |
 | High quality (General model) | 928 MiB | about 6 s | about 7 GB |
+
+![Same photo, background removed with the Lite model (left) and the General model (right)](images/lite-vs-general.jpg)
+
+Left: Standard (Lite model). Right: High quality (General model). Same photo.
 
 Time and memory were measured on 2026-11-27 on one PC (AMD Ryzen 9 9900X3D, 64 GB of RAM) on the CPU with four photos. Peak memory was checked again on 2026-12-06 with a 1920x1080 image: 5.9 GB and 6.7 GB. Your numbers will differ. In a clean Windows 11 Sandbox with 8 GB of RAM, the first run (download plus one image) took 17.5 s and peaked at 5.3 GB. On PCs with 8 GB of RAM or less, close other apps first.
 
