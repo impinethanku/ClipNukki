@@ -929,6 +929,10 @@ def get_session(progress):
             path = download_model(key, progress)
             progress(tr("loading"))
             import onnxruntime as ort
+            try:
+                ort.disable_telemetry_events()  # 공식 빌드는 사용 정보 수집이 기본으로 켜져 있다
+            except Exception as e:
+                log(f"could not turn off onnxruntime telemetry: {e!r}")
             opts = ort.SessionOptions()
             opts.enable_cpu_mem_arena = False
             opts.enable_mem_pattern = False

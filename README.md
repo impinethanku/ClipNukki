@@ -4,7 +4,7 @@
 
 When I'm working on a design, removing the background from one image can mean opening another program, saving a PNG and loading it back in. ClipNukki skips that.
 
-Copy an image, double-click the ClipNukki icon in the Windows tray, and paste the result straight into your work. ClipNukki doesn't save the image to disk. After the model has been downloaded once, everything runs locally.
+Copy an image, double-click the ClipNukki icon in the Windows tray, and paste the result straight into your work. Background removal runs on your PC. ClipNukki doesn't upload your image or save it as a file; it only goes online to download a model.
 
 "Nukki" comes from the Korean design term 누끼 따기 (nukki ttagi), which means cutting a subject out of its background.
 
@@ -58,8 +58,8 @@ ClipNukki downloads the selected model the first time you remove a background. S
 
 | Model | Download | Time per image | Peak memory |
 |---|---|---|---|
-| Standard (Lite model, default) | 214 MiB | about 4 s | about 6 GB |
-| High quality (General model) | 928 MiB | about 6 s | about 7 GB |
+| Standard (Lite model, default) | 214 MiB | about 4 s (2026-11-27 test) | about 6 GB |
+| High quality (General model) | 928 MiB | about 6 s (2026-11-27 test) | about 7 GB |
 
 ![Same photo, background removed with the Lite model (left) and the General model (right)](images/lite-vs-general.jpg)
 
@@ -67,7 +67,9 @@ Left: Standard (Lite model). Right: High quality (General model). Same photo.
 
 Time and memory were measured on 2026-11-27 on one PC (AMD Ryzen 9 9900X3D, 64 GB of RAM) on the CPU with four photos. Peak memory was checked again on 2026-12-06 with a 1920x1080 image: 5.9 GB and 6.7 GB. Your numbers will differ. In a clean Windows 11 Sandbox with 8 GB of RAM, the first run (download plus one image) took 17.5 s and peaked at 5.3 GB. On PCs with 8 GB of RAM or less, close other apps first.
 
-Images never leave your PC. The internet is used only to download the model the first time.
+The demo's 6.6 s is one real run of this 600×400 coffee photo (Standard) on the same PC while other programs were running. On 2027-01-01, with the CPU already 80–92% busy, the same photo took a median of 10.0 s.
+
+ClipNukki removes backgrounds on your PC. It doesn't upload your images or save them to disk. It goes online only to download a model from GitHub (the first time you use it, or again if the file is damaged), and there is no update check. The result is copied like anything else, so if clipboard history (Win+V) or sync across devices is on, Windows may keep it or send it to your other devices.
 
 ## What I've checked
 
@@ -81,6 +83,8 @@ Images never leave your PC. The internet is used only to download the model the 
 | PowerPoint 16 | Kept |
 | Word 16 | Kept |
 | Discord for Windows | Kept |
+| Illustrator | Not kept (pastes on a white background) |
+| Premiere | Can't paste the image |
 | KakaoTalk, Figma | Not tested |
 
 ## Settings
@@ -93,7 +97,7 @@ Right-click the tray icon and choose **Settings...**. The top of the window says
 
 ## Where files go
 
-Models, settings, the model check record (`models_verified.json`) and logs are stored in `%LOCALAPPDATA%\ClipNukki` by default (the model folder can be changed in Settings). Delete that folder to remove them. "Start with Windows" adds a `ClipNukki` entry to the current user's startup list (`HKCU\...\Run`); turn it off in Settings to remove it.
+Models, settings, the model check record (`models_verified.json`) and logs are stored in `%LOCALAPPDATA%\ClipNukki` by default (the model folder can be changed in Settings). Delete that folder to remove them. "Start ClipNukki when Windows starts" adds a `ClipNukki` entry to the current user's startup list (`HKCU\...\Run`); turn it off in Settings to remove it.
 
 ## Build from source
 

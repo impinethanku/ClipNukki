@@ -216,6 +216,16 @@ class ModelFileTest(ModelsTestCase):
         tray.download_job("lite")
         self.assertEqual(tray.set_tip.call_args[1]["balloon"], app.tr("set_dl_done", model=app.tr("lite")))
 
+    def test_engine_telemetry_is_off_before_the_model_loads(self):
+        self.write(self.old, "lite", b"lite-model")
+        for error in (None, RuntimeError("no telemetry switch")):  # 못 꺼도 배경 지우기는 된다
+            onnxruntime = mock.Mock()
+            onnxruntime.disable_telemetry_events.side_effect = error
+            with mock.patch.dict("sys.modules", onnxruntime=onnxruntime), mock.patch.object(app, "_session", None):
+                self.assertIs(app.get_session(lambda text: None), onnxruntime.InferenceSession.return_value)
+            calls = [name for name, _, _ in onnxruntime.mock_calls]
+            self.assertLess(calls.index("disable_telemetry_events"), calls.index("InferenceSession"))
+
     def test_damaged_file_that_cannot_be_set_aside(self):
         path = os.path.join(self.old, "lite")
         damaged, unread, missing, ready = (app.tr(text, model="Standard", size=app.model_size("lite"))
