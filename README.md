@@ -4,11 +4,13 @@
 
 When I'm working on a design, removing the background from one image can mean opening another program, saving a PNG and loading it back in. ClipNukki skips that.
 
-Copy an image, double-click the ClipNukki icon in the Windows tray, and paste the result straight into your work. The image is never saved to disk. After the model has been downloaded once, everything runs locally.
+Copy an image, double-click the ClipNukki icon in the Windows tray, and paste the result straight into your work. ClipNukki doesn't save the image to disk. After the model has been downloaded once, everything runs locally.
 
 "Nukki" comes from the Korean design term 누끼 따기 (nukki ttagi), which means cutting a subject out of its background.
 
-![Copy a photo, double-click the ClipNukki icon, and paste it with the background gone](images/demo-en.gif)
+![Copying a coffee photo on a slide, double-clicking the ClipNukki icon in the tray, then pasting the cup without its background](images/demo-en.gif)
+
+Illustrated demo, sped up. The cutout is ClipNukki's actual output. PowerPoint, Word and Discord preserve the transparency; some apps paste it on a white background instead.
 
 ## Download
 
