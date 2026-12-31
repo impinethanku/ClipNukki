@@ -511,9 +511,12 @@ class FakeClipboard:
     def __init__(self, formats):
         self.formats, self.sequence, self.owner, self.is_open = dict(formats), 7, 100, False
         self.failing = ()  # 있다고는 나오지만 가져오지 못하는 형식
+        self.refusing = ()  # 넣지 못하는 형식
+        self.opening = lambda: None  # 클립보드를 열기 직전에 일어나는 일
 
     def OpenClipboard(self, hwnd):
-        self.is_open = True
+        self.opening()
+        self.is_open, self.opener = True, hwnd
 
     def CloseClipboard(self):
         self.is_open = False
@@ -527,10 +530,18 @@ class FakeClipboard:
         return self.formats[fmt]
 
     def SetClipboardData(self, fmt, data):
+        if fmt in self.refusing:
+            raise app.pywintypes.error(0, "SetClipboardData", "")
         self.formats[fmt] = data
+        self.sequence += 1
 
     def EmptyClipboard(self):
         self.formats.clear()
+        self.sequence += 1
+        self.owner = self.opener
+
+    def user_copies(self, formats):
+        self.formats, self.owner = dict(formats), 100
         self.sequence += 1
 
     def EnumClipboardFormats(self, fmt):
@@ -562,7 +573,7 @@ class ClipboardTest(unittest.TestCase):
             return self.mask or Image.new("L", img.size, 200)
         for patch in (mock.patch.dict(app.config, language="en"), mock.patch.object(app, "log", lambda m: None),
                       mock.patch.object(app, "get_session", lambda progress: None),
-                      mock.patch.object(app, "predict_mask", predict)):
+                      mock.patch.object(app, "predict_mask", predict), mock.patch.object(app, "_original", None)):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -633,6 +644,105 @@ class ClipboardTest(unittest.TestCase):
                     for image in (whole, kept))
             self.assertLessEqual(abs(a - b).max(), 5)
 
+    def tray(self):
+        """가짜 클립보드를 쓰는 트레이. menu()는 "원본 그림 다시 복사"가 눌리는지, balloons는 뜬 알림이다."""
+        tray, self.balloons = app.Tray.__new__(app.Tray), []
+        tray.hwnd, tray.set_tip = 0, lambda tip, balloon=None, **options: self.balloons.append(balloon) or True
+        for patch in (mock.patch.object(app, "wcb", self.clipboard), mock.patch.object(app, "schedule_unload")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return tray
+
+    def menu(self, tray):
+        names = ("CreatePopupMenu", "GetCursorPos", "SetForegroundWindow", "TrackPopupMenu", "PostMessage", "DestroyMenu")
+        with mock.patch.multiple(app.win32gui, **{name: mock.MagicMock() for name in names}, AppendMenu=mock.DEFAULT) as gui:
+            tray.on_tray(0, 0, 0, app.win32con.WM_RBUTTONUP)
+        flag, = (call[0][1] for call in gui["AppendMenu"].call_args_list if call[0][2] == app.ID_ORIGINAL)
+        return not flag & app.win32con.MF_GRAYED
+
+    def test_original_can_be_copied_again(self):
+        picture = png(Image.new("RGB", (6, 4), (1, 2, 3)))
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "a.png")
+            with open(path, "wb") as f:
+                f.write(picture)
+            for formats, back, dropped in (({app.PNG_FORMAT: picture}, {app.PNG_FORMAT: picture}, False),
+                                           ({app.PNG_FORMAT: picture, 13: b"text"}, {app.PNG_FORMAT: picture}, True),
+                                           ({self.FILES: (path,)}, {self.FILES: app.dropfiles_bytes((path,))}, False)):
+                with self.subTest(list(formats)):
+                    self.assertTrue(self.run_on(formats)[0])
+                    tray = self.tray()
+                    self.assertTrue(self.menu(tray))
+                    with app._busy, mock.patch.object(app, "_job", "busy_run"):  # 누끼를 따는 동안
+                        self.assertFalse(self.menu(tray))
+                        tray.restore_original()
+                        self.assertEqual(self.balloons.pop(), app.tr("busy_run"))
+                        self.assertNotEqual(self.clipboard.formats, back)
+                    tray.on_command(0, 0, app.ID_ORIGINAL, 0)
+                    self.assertEqual(self.clipboard.formats, back)
+                    self.assertEqual(self.balloons, [app.tr("original_done") + app.tr("clip_other_formats") * dropped])
+                    self.assertFalse(self.menu(tray))
+                    if self.FILES in back:
+                        self.clipboard.formats[self.FILES] = (path,)  # Windows는 바이트를 파일 목록으로 돌려준다
+                    self.seen = None
+                    self.assertTrue(app.process_clipboard(0)[0])  # 되돌린 원본으로 다시 누끼를 딴다
+                    self.assertEqual((self.seen.size, self.seen.getpixel((0, 0))), ((6, 4), (1, 2, 3)))
+
+    def test_original_is_dropped_when_something_else_is_copied(self):
+        formats = {app.PNG_FORMAT: png(Image.new("RGB", (4, 4)))}
+        self.run_on(formats)
+        tray = self.tray()
+        tray.on_clipboard(0, 0, 0, 0)  # 우리가 결과를 넣은 알림
+        self.assertIsNotNone(app._original)
+        self.clipboard.user_copies({13: b"new"})
+        tray.on_clipboard(0, 0, 0, 0)
+        self.assertIsNone(app._original)
+        self.assertFalse(self.menu(tray))
+        self.assertEqual(self.clipboard.formats, {13: b"new"})
+
+        close = FakeClipboard.CloseClipboard
+
+        def copied_right_after(clipboard):  # 결과를 넣고 번호를 읽기 전에 새로 복사했다
+            close(clipboard)
+            if clipboard.owner == 0:
+                clipboard.user_copies({13: b"new"})
+        with mock.patch.object(FakeClipboard, "CloseClipboard", copied_right_after):
+            self.run_on(formats)
+        self.assertIsNone(app._original)
+
+    def test_new_copy_just_before_restoring_is_kept(self):
+        self.run_on({app.PNG_FORMAT: png(Image.new("RGB", (4, 4)))})
+        tray = self.tray()
+        self.clipboard.opening = lambda: self.clipboard.user_copies({13: b"new"})
+        tray.restore_original()
+        self.assertEqual((self.clipboard.formats, self.balloons), ({13: b"new"}, [app.tr("clipboard_changed")]))
+
+    def test_original_is_kept_only_after_a_result_and_until_it_is_back(self):
+        picture = {app.PNG_FORMAT: png(Image.new("RGB", (4, 4)))}
+        with mock.patch.object(FakeClipboard, "SetClipboardData", side_effect=app.pywintypes.error(0, "", "")):
+            self.assertFalse(self.run_on(picture)[0])
+        self.assertIsNone(app._original)
+        self.run_on(picture)
+        tray = self.tray()
+        self.clipboard.refusing = (app.PNG_FORMAT,)
+        tray.restore_original()
+        self.clipboard.refusing = ()
+        tray.restore_original()
+        self.assertEqual(self.balloons, [app.tr("original_failed"), app.tr("original_done")])
+        self.assertEqual(self.clipboard.formats, picture)
+
+    def test_done_notice_mentions_the_original_once(self):
+        picture = {app.PNG_FORMAT: png(Image.new("RGB", (4, 4)))}
+        self.clipboard = FakeClipboard({})
+        tray, saved = self.tray(), []
+        with mock.patch.object(app, "save_config", saved.append):
+            for expected in (False, True, False):  # 그림이 없을 때, 처음 마쳤을 때, 그다음
+                tray.run_job()
+                self.assertEqual(self.balloons[-1].endswith(app.tr("original_tip")), expected)
+                self.assertLess(len(self.balloons[-1]), 256)
+                self.clipboard.user_copies(picture)
+        self.assertEqual([cfg["original_tip"] for cfg in saved], [True])
+
     def test_closing_the_source_app_is_not_a_new_copy(self):
         def close_app():
             self.clipboard.owner = 0
@@ -642,8 +752,7 @@ class ClipboardTest(unittest.TestCase):
 
     def test_new_copy_is_kept(self):
         def copy_text():
-            self.clipboard.EmptyClipboard()
-            self.clipboard.formats[13] = b"new"
+            self.clipboard.user_copies({13: b"new"})
         self.during = copy_text
         self.assertEqual(self.run_on({app.PNG_FORMAT: png(Image.new("RGB", (4, 4)))}), (False, app.tr("clipboard_changed")))
         self.assertEqual(self.clipboard.formats, {13: b"new"})

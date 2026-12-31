@@ -66,7 +66,8 @@ MODELS = {
 WM_TRAY = win32con.WM_USER + 20
 NIN_BALLOONUSERCLICK = win32con.WM_USER + 5
 ID_RUN, ID_QUIT, ID_LITE, ID_GENERAL, ID_FOLDER = 1001, 1002, 1003, 1004, 1005
-ID_SETTINGS = 1009
+ID_SETTINGS, ID_ORIGINAL = 1009, 1010
+WM_CLIPBOARDUPDATE = 0x031D
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PERSONAL_LNK = "클립보드 누끼.lnk"
 LANGUAGE_IDS = {1006: "auto", 1007: "en", 1008: "ko"}
@@ -85,6 +86,10 @@ EN = {
     "tip": "ClipNukki: double-click to remove the background",
     "welcome": "Copy an image, then double-click this icon.\n{model} downloads {size} on first use.",
     "run": "Remove background",
+    "original": "Copy the original image again",
+    "original_done": "The original image is on the clipboard again. You can paste it.",
+    "original_failed": "Could not copy the original image again. Try again.",
+    "original_tip": " Until you copy something else, you can copy the original again from the right-click menu.",
     "lite": "Standard (faster)",
     "general": "High quality (slower)",
     "download_label": "{model}, download {size}",
@@ -211,6 +216,10 @@ KO = {
     "tip": "클립보드 누끼: 더블클릭",
     "welcome": "이미지를 복사하고 이 아이콘을 더블클릭하세요.\n{model} 모델은 첫 사용 시 {size}를 내려받습니다.",
     "run": "누끼 따기",
+    "original": "원본 그림 다시 복사",
+    "original_done": "원본 그림을 다시 복사했습니다. 붙여 넣으면 됩니다.",
+    "original_failed": "원본 그림을 다시 복사하지 못했습니다. 다시 시도해 주세요.",
+    "original_tip": " 다른 것을 복사하기 전까지 오른쪽 메뉴에서 원본을 다시 복사할 수 있어요",
     "lite": "기본 (빠름)",
     "general": "고품질 (느림)",
     "download_label": "{model}, {size} 받기",
@@ -400,6 +409,8 @@ def load_config():
         cfg.pop("hotkey", None)
     if cfg.get("trim") is not True:
         cfg.pop("trim", None)
+    if cfg.get("original_tip") is not True:
+        cfg.pop("original_tip", None)
     return cfg
 
 
@@ -1146,20 +1157,70 @@ def write_clipboard_image(img, stamp, hwnd):
                 written.append(fmt)
             except pywintypes.error as e:
                 log(f"clipboard write failed for format {fmt}: {e!r}")
-        if written:
-            return "ok" if len(written) == 3 else "partial"
-        # 결과를 하나도 못 넣었으면 원래 이미지를 되돌린다(이미지 형식과 탐색기 파일 목록).
-        restored = 0
-        for fmt, data in saved:
-            try:
-                wcb.SetClipboardData(fmt, data)
-                restored += 1
-            except pywintypes.error as e:
-                log(f"clipboard restore failed for format {fmt}: {e!r}")
-        # 보관하지 못한 형식(missed)도 되돌릴 대상에 넣어 판정한다. 하나라도 빠지면 '전부 되돌림'이 아니다.
-        if saved and restored == len(saved) and not missed:
-            return "restored"
-        return "partial_restore" if restored else "lost"
+        if not written:
+            # 결과를 하나도 못 넣었으면 원래 이미지를 되돌린다(이미지 형식과 탐색기 파일 목록).
+            restored = put_back(saved)
+            # 보관하지 못한 형식(missed)도 되돌릴 대상에 넣어 판정한다. 하나라도 빠지면 '전부 되돌림'이 아니다.
+            if saved and restored == len(saved) and not missed:
+                return "restored"
+            return "partial_restore" if restored else "lost"
+    keep_original(saved, hwnd)
+    return "ok" if len(written) == 3 else "partial"
+
+
+def put_back(saved):
+    """snapshot_clipboard가 보관한 형식을 다시 넣고, 넣은 개수를 돌려준다. EmptyClipboard 뒤에 부른다."""
+    restored = 0
+    for fmt, data in saved:
+        try:
+            wcb.SetClipboardData(fmt, data)
+            restored += 1
+        except pywintypes.error as e:
+            log(f"clipboard restore failed for format {fmt}: {e!r}")
+    return restored
+
+
+# 마지막으로 누끼를 딴 그림의 원본: (snapshot_clipboard가 보관한 형식, 우리가 결과를 넣은 뒤의 클립보드 번호).
+# 메모리에만 둔다. 번호가 달라지면 사용자가 다른 것을 복사한 것이라 버린다.
+_original = None
+_original_lock = threading.Lock()
+
+
+def keep_original(saved, hwnd):
+    """클립보드를 닫은 뒤에 부른다. 닫을 때 번호가 오르는 경우가 있어도 우리 번호로 적히게 한다."""
+    global _original
+    with _original_lock:
+        stamp = wcb.GetClipboardSequenceNumber()
+        # 번호를 읽기 전에 다른 앱이 새로 복사했으면 주인이 바뀌어 있다
+        _original = (saved, stamp) if saved and wcb.GetClipboardOwner() == hwnd else None
+
+
+def current_original():
+    """지금 되돌릴 수 있는 원본 또는 None. 클립보드가 바뀌었으면 원본을 버린다."""
+    global _original
+    with _original_lock:
+        if _original and wcb.GetClipboardSequenceNumber() != _original[1]:
+            _original = None
+        return _original
+
+
+def copy_original(hwnd):
+    global _original
+    original = current_original()
+    if not original:
+        return False, tr("clipboard_changed")
+    saved, stamp = original
+    with open_clipboard(hwnd):
+        if wcb.GetClipboardSequenceNumber() != stamp:
+            return False, tr("clipboard_changed")
+        wcb.EmptyClipboard()
+        restored = put_back(saved)
+    if restored < len(saved):
+        keep_original(saved, hwnd)  # 다시 눌러 볼 수 있게 남긴다
+        return False, tr("original_failed")
+    with _original_lock:
+        _original = None
+    return True, tr("original_done") + (tr("clip_other_formats") if last_restore_dropped_other else "")
 
 
 # 되돌리는 형식: 이미지(PNG, DIBV5, DIB)와 탐색기 파일 목록. 클립보드의 나머지 형식(글자, HTML, 앱 전용 형식,
@@ -2045,6 +2106,10 @@ class SettingsWindow:
         return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
 
+def removing():
+    return _busy.locked() and _job == "busy_run"
+
+
 def busy_text():
     """지금 하고 있는 일의 안내. 배경을 지우려고 모델부터 받는 중이면 받는 중이라고 한다."""
     return tr("set_busy_dl" if _downloading else _job)
@@ -2093,12 +2158,15 @@ class Tray:
             win32con.WM_TIMER: self.on_timer,
             win32con.WM_COMMAND: self.on_command,
             win32con.WM_HOTKEY: self.on_hotkey,
+            WM_CLIPBOARDUPDATE: self.on_clipboard,
             win32con.WM_DESTROY: self.on_destroy,
         }
         win32gui.RegisterClass(wc)
         self.hwnd = win32gui.CreateWindow(wc.lpszClassName, APP, 0, 0, 0, 0, 0, 0, 0, wc.hInstance, None)
         self.hicon = win32gui.LoadImage(wc.hInstance, icon, win32con.IMAGE_ICON, 0, 0,
                                         win32con.LR_LOADFROMFILE | win32con.LR_DEFAULTSIZE)
+        if not windll.user32.AddClipboardFormatListener(self.hwnd):
+            log("could not watch the clipboard")  # 그래도 메뉴를 열거나 되돌릴 때 번호를 견주므로 새 복사를 덮지는 않는다
         if "hotkey" in config:
             self.hotkey_on = self.register_hotkey(self.hotkey_id, config["hotkey"])
             self.hotkey_notice = not self.hotkey_on
@@ -2168,7 +2236,12 @@ class Tray:
         try:
             ok, msg = process_clipboard(self.hwnd, progress)
             log(msg)
-            self.set_tip(tr("tip"), balloon=msg, error=not ok)
+            tip = ok and "original_tip" not in config and current_original()
+            if self.set_tip(tr("tip"), balloon=msg + (tr("original_tip") if tip else ""), error=not ok) and tip:
+                try:
+                    update_config(original_tip=True)
+                except OSError as e:
+                    log(f"could not save original_tip: {e!r}")  # 다음에 한 번 더 보일 뿐이다
         except DownloadError as e:
             log(traceback.format_exc())
             self.set_tip(tr("tip"), balloon=str(e), error=True, settings=True)
@@ -2178,6 +2251,17 @@ class Tray:
         finally:
             _busy.release()
             schedule_unload()
+
+    def restore_original(self):
+        if removing():  # 메뉴를 열어 둔 사이에 단축키로 시작했을 수 있다
+            self.set_tip(None, balloon=busy_text())
+            return
+        try:
+            ok, msg = copy_original(self.hwnd)
+        except (RuntimeError, pywintypes.error) as e:
+            log(traceback.format_exc())
+            ok, msg = False, str(e) if isinstance(e, RuntimeError) else tr("original_failed")
+        self.set_tip(None, balloon=msg, error=not ok)
 
     # set_*는 저장에 실패하면 OSError를 그대로 낸다(실행 중 설정도 바뀌지 않음). 부른 쪽이 안내한다.
     def set_model(self, key):
@@ -2231,6 +2315,10 @@ class Tray:
             windll.user32.UnregisterHotKey(self.hwnd, self.hotkey_id)
         self.hotkey_id, self.hotkey_on = new_id, bool(value)
 
+    def on_clipboard(self, hwnd, msg, wparam, lparam):
+        current_original()
+        return 0
+
     def on_hotkey(self, hwnd, msg, wparam, lparam):
         window = SettingsWindow.current
         if window and window.waiting:  # 새 키를 기다리는데 지금 단축키를 눌렀다. 그대로 두겠다는 뜻이다
@@ -2258,6 +2346,8 @@ class Tray:
         elif lparam == win32con.WM_RBUTTONUP:
             menu = win32gui.CreatePopupMenu()
             win32gui.AppendMenu(menu, win32con.MF_STRING, ID_RUN, tr("run"))
+            flag = win32con.MF_STRING | (0 if current_original() and not removing() else win32con.MF_GRAYED)
+            win32gui.AppendMenu(menu, flag, ID_ORIGINAL, tr("original"))
             win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
             for key, mid in (("lite", ID_LITE), ("general", ID_GENERAL)):
                 label = tr(key)
@@ -2290,6 +2380,8 @@ class Tray:
         cmd = win32api.LOWORD(wparam)
         if cmd == ID_RUN:
             threading.Thread(target=self.run_job, daemon=True).start()
+        elif cmd == ID_ORIGINAL:
+            self.restore_original()
         elif cmd == ID_LITE:
             self.try_save(self.set_model, "lite")
         elif cmd == ID_GENERAL:
@@ -2312,6 +2404,7 @@ class Tray:
     def on_destroy(self, hwnd, msg, wparam, lparam):
         if self.hotkey_on:
             windll.user32.UnregisterHotKey(self.hwnd, self.hotkey_id)
+        windll.user32.RemoveClipboardFormatListener(self.hwnd)
         try:
             win32gui.Shell_NotifyIcon(win32gui.NIM_DELETE, (self.hwnd, 0))
         except pywintypes.error as e:
