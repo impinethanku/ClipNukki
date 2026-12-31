@@ -2,7 +2,7 @@
 
 [한국어](README.ko.md)
 
-When I'm working on a design, removing the background from one image can mean opening another program, saving a PNG and loading it back in. ClipNukki skips that.
+When I'm working on a design, removing the background from one image can mean opening another program, exporting a PNG and importing it again. ClipNukki skips that.
 
 Copy an image, double-click the ClipNukki icon in the Windows tray, and paste the result straight into your work. Background removal runs on your PC. ClipNukki doesn't upload your image or save it as a file; it only goes online to download a model.
 
