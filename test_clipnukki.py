@@ -763,8 +763,8 @@ class ClipboardTest(unittest.TestCase):
         image = Image.new("RGB", (4, 4), (1, 2, 3))
         original = {app.PNG_FORMAT: png(image), self.DIB: app.dib_bytes_on_white(image.convert("RGBA"))}
         both, every = tuple(original), (app.PNG_FORMAT, self.DIBV5, self.DIB)
-        for refused, lost, text, again in ((both, (), "original_failed", "skipped"),
-                                           (both, every[:1], "original_failed_partial", "skipped"),
+        for refused, lost, text, again in ((both, (), "original_failed", "skipped_result"),
+                                           (both, every[:1], "original_failed_partial", "skipped_result"),
                                            (both, every, "original_lost", "no_image"),
                                            (both[:1], (), "original_partial", None)):
             with self.subTest(text):
@@ -808,7 +808,7 @@ class ClipboardTest(unittest.TestCase):
                 self.run_on(picture)
                 self.assertEqual(self.result().size, (60, 60) if trim else (100, 100))
                 tray, before, self.seen = self.tray(), dict(self.clipboard.formats), None
-                self.assertEqual(app.process_clipboard(0), (True, app.tr("skipped")))
+                self.assertEqual(app.process_clipboard(0), (True, app.tr("skipped_result")))
                 self.assertEqual((self.seen, self.clipboard.formats), (None, before))
                 tray.restore_original()
                 self.assertEqual(self.clipboard.formats, picture)  # 처음 그림이 그대로 돌아온다
@@ -997,6 +997,7 @@ class HotkeyTest(unittest.TestCase):
         self.windll.user32.RegisterHotKey.side_effect = register
         self.windll.user32.UnregisterHotKey.side_effect = lambda hwnd, hotkey_id: self.registered.pop(hotkey_id)
         self.windll.user32.ToUnicode.return_value = 0
+        self.windll.user32.GetAsyncKeyState.return_value = 0
         self.windll.user32.GetMessageTime.return_value = -100  # 메시지 시각은 넘치면 음수로도 나온다
         self.windll.user32.GetDoubleClickTime.return_value = 500
         self.save = mock.Mock()
@@ -1097,15 +1098,23 @@ class HotkeyTest(unittest.TestCase):
             self.tray.on_hotkey(1, 0, 0, 0)  # 고르는 중에 지금 단축키를 누르면 그대로 두고 끝낸다
         self.assertEqual((self.tray.run_job.call_count, self.window.waiting), (2, None))
 
-    def test_key_still_held_from_choosing_it_does_nothing(self):
-        self.tray.run_job = mock.Mock()
-        with mock.patch.object(app.threading, "Thread", RunNow), mock.patch.object(app.SettingsWindow, "current", None), \
-                mock.patch.object(app.time, "monotonic", side_effect=[50, 51, 51.2]):
+    def test_key_held_since_it_was_chosen_does_nothing_until_released(self):
+        self.tray.run_job, held = mock.Mock(), self.windll.user32.GetAsyncKeyState
+        with mock.patch.object(app.threading, "Thread", RunNow), mock.patch.object(app.SettingsWindow, "current", None):
+            held.return_value = -0x8000
             self.tray.set_hotkey(self.CTRL_SHIFT_N)
+            held.assert_called_with(ord("N"))
+            self.windll.user32.SetTimer.assert_called_once_with(1, self.tray.HELD_TIMER, 30, None)
+            self.tray.on_timer(1, 0, self.tray.HELD_TIMER, 0)
             self.tray.on_hotkey(1, 0, 0, 0)
             self.tray.run_job.assert_not_called()
+            held.return_value = 0
+            self.tray.on_timer(1, 0, self.tray.HELD_TIMER, 0)
+            self.windll.user32.KillTimer.assert_called_once_with(1, self.tray.HELD_TIMER)
             self.tray.on_hotkey(1, 0, 0, 0)
-        self.tray.run_job.assert_called_once_with()
+            self.tray.set_hotkey(self.CTRL_ALT_F2)  # 이미 뗐으면 바로 듣는다
+            self.tray.on_hotkey(1, 0, 0, 0)
+        self.assertEqual(self.tray.run_job.call_count, 2)
 
     def test_windows_messages_reach_the_tray(self):
         names = ("RegisterClass", "RegisterWindowMessage", "LoadImage", "Shell_NotifyIcon")

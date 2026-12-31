@@ -118,6 +118,7 @@ EN = {
     "no_image": "No image on the clipboard. Copy an image and try again.",
     "bad_image": "Could not read this image. It may be damaged or too large. Try another image.",
     "skipped": "The image already has a transparent background, so the clipboard was left as it is.",
+    "skipped_result": "The result is already on the clipboard, so it was left as it is. To run it again, first choose 'Copy the original again' from the right-click menu.",
     "done": "Background removed in {seconds:.1f}s. You can paste the result.",
     "memory": "Out of memory. Close other apps or switch to Standard.",
     "error": "Failed: {error}",
@@ -254,6 +255,7 @@ KO = {
     "no_image": "클립보드에 이미지가 없습니다. 이미지를 복사한 뒤 다시 눌러 주세요.",
     "bad_image": "이미지를 읽을 수 없습니다. 손상됐거나 너무 클 수 있습니다. 다른 이미지로 다시 시도해 주세요.",
     "skipped": "이미 배경이 투명해 클립보드를 그대로 두었습니다.",
+    "skipped_result": "클립보드에 이미 배경을 지운 결과가 있어 그대로 두었습니다. 다시 지우려면 오른쪽 메뉴에서 '원본 다시 복사'를 누른 뒤 다시 실행하세요.",
     "done": "누끼 완료. 붙여 넣으면 됩니다 ({seconds:.1f}초).",
     "memory": "메모리가 부족합니다. 다른 프로그램을 닫거나 기본 품질로 바꿔 보세요.",
     "error": "실패: {error}",
@@ -1305,7 +1307,7 @@ def snapshot_clipboard():
 def process_clipboard(hwnd, progress=lambda s: None):
     original = current_original()
     if original and original[3]:  # 클립보드에 우리가 넣은 결과가 그대로 있다
-        return True, tr("skipped")
+        return True, tr("skipped_result")
     img, stamp, unreadable = read_clipboard_image()
     if img is None:
         return False, tr("bad_image" if unreadable else "no_image")
@@ -2178,11 +2180,11 @@ class HotkeyTaken(Exception):
 
 
 class Tray:
-    ICON_TIMER = 1
+    ICON_TIMER, HELD_TIMER = 1, 2
     hotkey_id = 1
     hotkey_on = False  # 설정에 적힌 단축키가 지금 등록돼 있는지
     hotkey_notice = False
-    hotkey_set_at = float("-inf")
+    hotkey_held = False  # 정하면서 누른 키를 아직 안 뗐다
 
     def __init__(self):
         icon = icon_file()
@@ -2232,7 +2234,11 @@ class Tray:
             windll.user32.SetTimer(self.hwnd, self.ICON_TIMER, 5000, None)
 
     def on_timer(self, hwnd, msg, wparam, lparam):
-        self.show_icon()
+        if wparam != self.HELD_TIMER:
+            self.show_icon()
+        elif not (self.hotkey_held and windll.user32.GetAsyncKeyState(config.get("hotkey", 0) & 0xFF) & 0x8000):
+            self.hotkey_held = False
+            windll.user32.KillTimer(hwnd, self.HELD_TIMER)
         return 0
 
     def set_tip(self, tip, add=False, balloon=None, error=False, settings=False):
@@ -2354,7 +2360,10 @@ class Tray:
         if self.hotkey_on:
             windll.user32.UnregisterHotKey(self.hwnd, self.hotkey_id)
         self.hotkey_id, self.hotkey_on = new_id, bool(value)
-        self.hotkey_set_at = time.monotonic()
+        # 누른 채로 등록하면 키 되풀이가 단축키로 들어오므로, 뗄 때까지는 듣지 않는다
+        self.hotkey_held = bool(value and windll.user32.GetAsyncKeyState(value & 0xFF) & 0x8000)
+        if self.hotkey_held:
+            windll.user32.SetTimer(self.hwnd, self.HELD_TIMER, 30, None)
 
     def on_clipboard(self, hwnd, msg, wparam, lparam):
         current_original()
@@ -2365,8 +2374,8 @@ class Tray:
         if window and window.waiting:  # 새 키를 기다리는데 지금 단축키를 눌렀다. 그대로 두겠다는 뜻이다
             window.stop_waiting()
             return 0
-        if time.monotonic() - self.hotkey_set_at < 1.1:
-            return 0  # 정하면서 누른 키를 아직 안 뗐다. 되풀이 입력은 늦어도 1초 안에 시작한다
+        if self.hotkey_held:
+            return 0
         return self.on_tray(hwnd, msg, wparam, win32con.WM_LBUTTONDBLCLK)
 
     def try_save(self, func, *args):
