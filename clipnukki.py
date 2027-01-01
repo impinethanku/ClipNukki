@@ -1770,8 +1770,11 @@ class SettingsWindow:
         self.rows[-1]["items"] = [(h, x, dy, w, height if h == language_name else old)
                                   for h, x, dy, w, old in self.rows[-1]["items"]]
         # 누름 단추는 창보다 1칸 안쪽에 그려져, 위아래로 1칸씩 키워야 콤보 상자와 테두리가 맞는다
-        self.advanced = self.add("BUTTON", "", self.ID_ADVANCED, W - 216, 81, 200, height + 2,
+        self.advanced = self.add("BUTTON", "", self.ID_ADVANCED, 0, 81, 0, height + 2,
                                  win32con.BS_PUSHBUTTON | tab | grp)
+        # 글자 너비에 맞춘다. 열고 닫을 때 단추가 들썩이지 않게 두 글 가운데 긴 쪽으로 잡는다
+        width = -(-self.text_width(self.advanced, (tr("adv_show"), tr("adv_hide"))) * 96 // dpi()) + 24
+        self.rows[-1]["items"][-1] = (self.advanced, W - 16 - width, 81, width, height + 2)
         self.row("adv", 96)
         self.label(tr("set_location"), 16, 8, W - 32, bold=True)
         self.folder = self.label("", 28, 32, W - 44, 22, style=0x1000 | 0x200 | 0x8000)  # SUNKEN|CENTERIMAGE|ENDELLIPSIS
@@ -1798,6 +1801,15 @@ class SettingsWindow:
         if not SettingsWindow.expanded:
             hidden.update(("adv", "about"))
         return hidden
+
+    def text_width(self, hwnd, texts):
+        """글자 너비(픽셀) 가운데 가장 긴 것."""
+        hdc = win32gui.GetDC(hwnd)
+        old = win32gui.SelectObject(hdc, win32gui.SendMessage(hwnd, win32con.WM_GETFONT, 0, 0))
+        width = max(win32gui.GetTextExtentPoint32(hdc, text)[0] for text in texts)
+        win32gui.SelectObject(hdc, old)
+        win32gui.ReleaseDC(hwnd, hdc)
+        return width
 
     def text_height(self, hwnd, w):
         """줄바꿈된 글자 높이(96 DPI 단위)."""

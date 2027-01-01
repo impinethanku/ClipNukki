@@ -1122,6 +1122,15 @@ class SettingsLayoutTest(unittest.TestCase):
                     self.assertLessEqual(abs((first + base + 1) / 2 - (box[1] + box[3]) / 2), 1,
                                          app.win32gui.GetWindowText(control))
 
+    def test_advanced_button_is_as_wide_as_its_text_and_ends_at_the_right(self):
+        for language in ("ko", "en"):
+            with self.subTest(language), mock.patch.dict(app.config, language=language):
+                window = self.open()
+                button = self.rect(window.advanced)
+                text = window.text_width(window.advanced, (app.tr("adv_show"), app.tr("adv_hide")))
+                self.assertTrue(text + app.scale(12) <= button[2] - button[0] <= text + app.scale(30))
+                self.assertEqual(button[2], self.rect(window.clear)[2])
+
     def test_wide_bar_with_a_small_cancel_at_its_right_end(self):
         with mock.patch.dict(app._downloading, general=41), \
                 mock.patch.object(app, "model_status", lambda k, read=True: ("busy", 41) if k == "general" else ("have", 100)):
