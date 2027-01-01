@@ -1494,6 +1494,7 @@ class HotkeyTest(unittest.TestCase):
         self.tray.hwnd = 1
         self.window = window = app.SettingsWindow.__new__(app.SettingsWindow)
         window.hwnd, window.choose, window.tray = 2, 3, self.tray
+        window.clear, window.get = 4, 5
         window.refresh, window.say, window.message = mock.Mock(), mock.Mock(), mock.Mock()
 
     def press(self, *held, key, message=app.win32con.WM_KEYDOWN, repeated=0, after=1000, on=2):
@@ -1610,6 +1611,18 @@ class HotkeyTest(unittest.TestCase):
         clock.return_value = 2000
         self.window.on_command(2, 0, self.window.ID_NO_HOTKEY, 0)
         self.assertNotIn("hotkey", app.config)
+
+    def test_slow_double_click_is_timed_from_press_to_press(self):
+        """단추 알림은 뗄 때 온다. 두 번째를 오래 눌러도 누른 때끼리 재야 "지우기"가 되지 않는다."""
+        clock = self.windll.user32.GetMessageTime
+        app.config["hotkey"] = self.CTRL_SHIFT_N
+        self.wait()
+        for cid, down, up in ((self.window.ID_HOTKEY, 1000, 1080), (self.window.ID_NO_HOTKEY, 1480, 1600)):
+            button = self.window.choose if cid == self.window.ID_HOTKEY else self.window.clear
+            self.window.take_message(mock.Mock(message=app.win32con.WM_LBUTTONDOWN, hWnd=button, time=down))
+            clock.return_value = up
+            self.window.on_command(2, 0, cid, 0)
+        self.assertEqual(app.config["hotkey"], self.CTRL_SHIFT_N)
 
     def test_key_does_the_same_as_a_double_click(self):
         self.tray.run_job = mock.Mock()

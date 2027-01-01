@@ -1603,6 +1603,7 @@ class SettingsWindow:
     expanded = False
     waiting = None  # 새 단축키를 기다리는 동안 그 자리에 보일 문구 키
     clicked = None  # 마지막으로 누른 (줄, 메시지 시각)
+    pressed = None  # 아직 처리하지 않은 단추 누름(마우스)의 시각
     cancel_shown = False  # "지금 받기" 자리에 지금 "취소"가 있는지
 
     @classmethod
@@ -2143,7 +2144,7 @@ class SettingsWindow:
         cid, code = win32api.LOWORD(wparam), win32api.HIWORD(wparam)
         row = {self.ID_HOTKEY: "hotkey", self.ID_NO_HOTKEY: "hotkey", self.ID_GET: "action"}.get(cid)
         if row:
-            when = windll.user32.GetMessageTime()
+            when, self.pressed = windll.user32.GetMessageTime() if self.pressed is None else self.pressed, None
             if self.again(row, when):
                 return 0
             self.clicked = row, when
@@ -2211,6 +2212,8 @@ class SettingsWindow:
 
     def take_message(self, msg):
         """단축키를 기다리는 동안 메시지 루프가 먼저 묻는다. True면 다 쓴 키라 Tab 이동이나 버튼으로 보내지 않는다."""
+        if msg.message in (win32con.WM_LBUTTONDOWN, win32con.WM_LBUTTONDBLCLK) and msg.hWnd in (self.choose, self.clear, self.get):
+            self.pressed = msg.time  # 더블클릭 시간은 누른 때끼리 잰다. 단추의 알림은 뗄 때 온다.
         if not self.waiting:
             return False
         if msg.message in (win32con.WM_LBUTTONDOWN, win32con.WM_RBUTTONDOWN, win32con.WM_MBUTTONDOWN,
