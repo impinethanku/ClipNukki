@@ -666,7 +666,8 @@ class ClipboardTest(unittest.TestCase):
         return tray
 
     def menu(self, tray):
-        names = ("CreatePopupMenu", "GetCursorPos", "SetForegroundWindow", "TrackPopupMenu", "PostMessage", "DestroyMenu")
+        names = ("CreatePopupMenu", "GetCursorPos", "SetForegroundWindow", "TrackPopupMenu", "PostMessage", "DestroyMenu",
+                 "SetMenuDefaultItem")
         with mock.patch.multiple(app.win32gui, **{name: mock.MagicMock() for name in names}, AppendMenu=mock.DEFAULT) as gui:
             tray.on_tray(0, 0, 0, app.win32con.WM_RBUTTONUP)
         flag, = (call[0][1] for call in gui["AppendMenu"].call_args_list if call[0][2] == app.ID_ORIGINAL)
@@ -911,6 +912,38 @@ class ClipboardTest(unittest.TestCase):
             img.info["icc_profile"] = b"\0" * 16 + space + b"\0" * 108
             out, _ = app.remove_bg(img, lambda text: None)
             self.assertEqual("icc_profile" in Image.open(io.BytesIO(png(out))).info, kept, mode)
+
+
+class MenuTest(unittest.TestCase):
+    def open_menu(self):
+        """오른쪽 클릭 메뉴의 (깃발, 번호, 글) 목록과 굵게 한 항목. 하위 메뉴의 항목은 뺀다."""
+        tray = app.Tray.__new__(app.Tray)
+        tray.hwnd = 0
+        names = ("GetCursorPos", "SetForegroundWindow", "TrackPopupMenu", "PostMessage", "DestroyMenu")
+        with mock.patch.multiple(app.win32gui, CreatePopupMenu=mock.Mock(side_effect=(1, 2)), AppendMenu=mock.DEFAULT,
+                                 SetMenuDefaultItem=mock.DEFAULT, **{name: mock.MagicMock() for name in names}) as gui, \
+                mock.patch.object(app, "current_original", return_value=None):
+            tray.on_tray(0, 0, 0, app.win32con.WM_RBUTTONUP)
+        items = [call[0][1:] for call in gui["AppendMenu"].call_args_list if call[0][0] == 1]
+        return items, gui["SetMenuDefaultItem"].call_args[0]
+
+    def test_menu_items_and_the_line_while_removing(self):
+        separator, gray = app.win32con.MF_SEPARATOR, app.win32con.MF_GRAYED
+        for language, run, running, settings in (("ko", "누끼 따기", "누끼 따는 중…", "설정…"),
+                                                 ("en", "Remove background", "Removing background…", "Settings…")):
+            with self.subTest(language), mock.patch.dict(app.config, language=language):
+                items, default = self.open_menu()
+                self.assertEqual(default, (1, app.ID_RUN, False))
+                self.assertEqual((items[0][1:], items[0][0] & gray), ((app.ID_RUN, run), 0))
+                self.assertEqual([item[2] for item in items[-4:]], [app.tr("language"), settings, "", app.tr("quit")])
+                self.assertEqual([item[0] & separator for item in items[-2:]], [separator, 0])
+                with app._busy, mock.patch.object(app, "_job", "busy_run"):
+                    items, _ = self.open_menu()
+                self.assertEqual((items[0][1:], items[0][0] & gray), ((app.ID_RUN, running), gray))
+                self.assertEqual(items[-1][0] & gray, 0)  # 작업 중에도 종료할 수 있다
+                with app._busy, mock.patch.object(app, "_job", "set_busy_dl"):  # 받는 중은 누끼를 따는 중이 아니다
+                    items, _ = self.open_menu()
+                self.assertEqual(items[0][2], run)
 
 
 class OnnxError(Exception):

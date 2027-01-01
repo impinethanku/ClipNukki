@@ -65,7 +65,7 @@ MODELS = {
 
 WM_TRAY = win32con.WM_USER + 20
 NIN_BALLOONUSERCLICK = win32con.WM_USER + 5
-ID_RUN, ID_QUIT, ID_LITE, ID_GENERAL, ID_FOLDER = 1001, 1002, 1003, 1004, 1005
+ID_RUN, ID_QUIT, ID_LITE, ID_GENERAL = 1001, 1002, 1003, 1004
 ID_SETTINGS, ID_ORIGINAL = 1009, 1010
 WM_CLIPBOARDUPDATE = 0x031D
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -86,6 +86,7 @@ EN = {
     "tip": "ClipNukki: double-click to remove the background",
     "welcome": "Copy an image, then double-click this icon.\n{model} downloads {size} on first use.",
     "run": "Remove background",
+    "running": "Removing background…",
     "original": "Copy the original again",
     "original_done": "The original image is on the clipboard again. You can paste it.",
     "original_files": "The files you copied are on the clipboard again. You can paste them.",
@@ -100,7 +101,6 @@ EN = {
     "download_label": "{model}, download {size}",
     "quality": "Model: {model}",
     "next_download": "\nDownloads {size} on next use.",
-    "folder": "Open model folder",
     "quit": "Exit",
     "language": "Language",
     "auto": "System language",
@@ -122,7 +122,7 @@ EN = {
     "done": "Background removed in {seconds:.1f}s. You can paste the result.",
     "memory": "Out of memory. Close other apps or switch to Standard.",
     "error": "Failed: {error}",
-    "settings": "Settings...",
+    "settings": "Settings…",
     "set_title": "ClipNukki settings",
     "set_quality": "Model",
     "name_lite": "Standard",
@@ -223,6 +223,7 @@ KO = {
     "tip": "클립보드 누끼: 더블클릭",
     "welcome": "이미지를 복사하고 이 아이콘을 더블클릭하세요.\n{model} 모델은 첫 사용 시 {size}를 내려받습니다.",
     "run": "누끼 따기",
+    "running": "누끼 따는 중…",
     "original": "원본 다시 복사",
     "original_done": "원본 그림을 다시 복사했습니다. 붙여 넣으면 됩니다.",
     "original_files": "복사했던 파일을 다시 복사했습니다. 붙여 넣으면 됩니다.",
@@ -237,7 +238,6 @@ KO = {
     "download_label": "{model}, {size} 받기",
     "quality": "품질: {model}",
     "next_download": "\n다음 누끼 때 모델 {size}를 내려받습니다.",
-    "folder": "모델 폴더 열기",
     "quit": "종료",
     "language": "언어",
     "auto": "시스템 언어",
@@ -259,7 +259,7 @@ KO = {
     "done": "누끼 완료. 붙여 넣으면 됩니다 ({seconds:.1f}초).",
     "memory": "메모리가 부족합니다. 다른 프로그램을 닫거나 기본 품질로 바꿔 보세요.",
     "error": "실패: {error}",
-    "settings": "설정...",
+    "settings": "설정…",
     "set_title": "클립보드 누끼 설정",
     "set_quality": "모델",
     "name_lite": "기본",
@@ -2402,7 +2402,10 @@ class Tray:
             SettingsWindow.show(self)
         elif lparam == win32con.WM_RBUTTONUP:
             menu = win32gui.CreatePopupMenu()
-            win32gui.AppendMenu(menu, win32con.MF_STRING, ID_RUN, tr("run"))
+            running = removing()
+            win32gui.AppendMenu(menu, win32con.MF_STRING | (win32con.MF_GRAYED if running else 0), ID_RUN,
+                                tr("running" if running else "run"))
+            win32gui.SetMenuDefaultItem(menu, ID_RUN, False)  # 더블클릭과 같은 일이라 굵게
             flag = win32con.MF_STRING | (0 if current_original() and not removing() else win32con.MF_GRAYED)
             win32gui.AppendMenu(menu, flag, ID_ORIGINAL, tr("original"))
             win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
@@ -2419,8 +2422,8 @@ class Tray:
                 flag = win32con.MF_STRING | (win32con.MF_CHECKED if config["language"] == language else 0)
                 win32gui.AppendMenu(languages, flag, mid, label)
             win32gui.AppendMenu(menu, win32con.MF_POPUP, languages, tr("language"))
-            win32gui.AppendMenu(menu, win32con.MF_STRING, ID_FOLDER, tr("folder"))
             win32gui.AppendMenu(menu, win32con.MF_STRING, ID_SETTINGS, tr("settings"))
+            win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
             win32gui.AppendMenu(menu, win32con.MF_STRING, ID_QUIT, tr("quit"))
             try:
                 pos = win32gui.GetCursorPos()
@@ -2445,13 +2448,6 @@ class Tray:
             self.try_save(self.set_model, "general")
         elif cmd in LANGUAGE_IDS:
             self.try_save(self.set_language, LANGUAGE_IDS[cmd])
-        elif cmd == ID_FOLDER:
-            try:
-                os.makedirs(models_dir(), exist_ok=True)
-                os.startfile(os.path.dirname(model_path(config["model"])))
-            except OSError as e:
-                log(traceback.format_exc())
-                self.set_tip(tr("tip"), balloon=tr("error", error=short_error(e)), error=True)
         elif cmd == ID_SETTINGS:
             SettingsWindow.show(self)
         elif cmd == ID_QUIT:
