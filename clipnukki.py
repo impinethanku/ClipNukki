@@ -2406,7 +2406,8 @@ class Tray:
                 self.set_state("idle")
                 self.set_tip(None)
 
-    def run_job(self):
+    def run_job(self, background=False):
+        """누끼를 딴다. _busy는 여기서 바로 잡는다. 스레드 안에서 잡으면 그 전에 "원본 다시 복사"가 끼어들 수 있다."""
         global _job
         if not _busy.acquire(blocking=False):
             self.set_tip(None, balloon=busy_text())
@@ -2414,6 +2415,13 @@ class Tray:
         _job = "busy_run"
         _cancel.clear()
         cancel_unload()
+        if background:  # 메시지를 받는 스레드에서 불렀으면 나머지는 다른 스레드가 한다
+            threading.Thread(target=self.job, daemon=True).start()
+        else:
+            self.job()
+
+    def job(self):
+        """run_job이 잡은 _busy를 끝나면 푼다."""
         told = False
 
         def progress(s):
@@ -2546,7 +2554,7 @@ class Tray:
 
     def on_tray(self, hwnd, msg, wparam, lparam):
         if lparam == win32con.WM_LBUTTONDBLCLK:
-            threading.Thread(target=self.run_job, daemon=True).start()
+            self.run_job(background=True)
         elif lparam == NIN_BALLOONUSERCLICK:
             if self.state == "fail":  # 알림을 봤다
                 self.set_state("idle")
@@ -2592,7 +2600,7 @@ class Tray:
     def on_command(self, hwnd, msg, wparam, lparam):
         cmd = win32api.LOWORD(wparam)
         if cmd == ID_RUN:
-            threading.Thread(target=self.run_job, daemon=True).start()
+            self.run_job(background=True)
         elif cmd == ID_ORIGINAL:
             self.restore_original()
         elif cmd == ID_LITE:

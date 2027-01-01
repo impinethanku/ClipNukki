@@ -1241,6 +1241,24 @@ class TrayTest(unittest.TestCase):
                 self.tray.run_job()
                 self.assertEqual(self.shown[-1][2] == app.tr("memory"), memory)
 
+    def test_a_started_removal_is_busy_before_its_thread_runs(self):
+        for start in (lambda: self.tray.on_tray(1, 0, 0, app.win32con.WM_LBUTTONDBLCLK),
+                      lambda: self.tray.on_command(1, 0, app.ID_RUN, 0)):
+            threads = []
+            with mock.patch.object(app.threading, "Thread") as thread, mock.patch.object(app, "load_icon", return_value=0), \
+                    mock.patch.object(app, "process_clipboard", return_value=(False, "done")), \
+                    mock.patch.object(app, "copy_original") as copy:
+                thread.side_effect = lambda target, daemon: threads.append(target) or mock.Mock()
+                start()
+                self.assertTrue(app.removing())  # 스레드는 아직 돌지 않았다
+                self.tray.restore_original()
+                self.assertEqual(self.shown[-1][2], app.tr("busy_run"))
+                copy.assert_not_called()
+                start()
+                self.assertEqual((len(threads), self.shown[-1][2]), (1, app.tr("busy_run")))
+                threads[0]()
+                self.assertFalse(app._busy.locked())
+
     def test_double_click_while_busy_says_what_is_running(self):
         def second_click(text):
             self.tray.run_job()
@@ -1460,7 +1478,7 @@ class HotkeyTest(unittest.TestCase):
             self.windll.user32.AddClipboardFormatListener.assert_called_once_with(41)
             tray.run_job = mock.Mock()
             handlers[app.win32con.WM_HOTKEY](41, app.win32con.WM_HOTKEY, 1, 0)
-            tray.run_job.assert_called_once_with()
+            tray.run_job.assert_called_once_with(background=True)
             with mock.patch.object(app, "wcb", FakeClipboard({})), mock.patch.object(app, "_original", ([], 0, 1, True)):
                 handlers[app.WM_CLIPBOARDUPDATE](41, app.WM_CLIPBOARDUPDATE, 0, 0)
                 self.assertIsNone(app._original)
