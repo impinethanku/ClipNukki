@@ -1520,11 +1520,23 @@ class GLYPHMETRICS(ctypes.Structure):
 
 
 def glyph_middle(hdc, text):
-    """글 줄의 맨 위에서 글자 몸통 가운데까지의 픽셀. 몸통은 한글이 있으면 '한', 아니면 'H'로 잰다."""
-    letter = "한" if any("가" <= c <= "힣" for c in text) else "H"
-    glyph, identity = GLYPHMETRICS(), (ctypes.c_short * 8)(0, 1, 0, 0, 0, 0, 0, 1)  # MAT2 단위 행렬
-    windll.gdi32.GetGlyphOutlineW(wintypes.HDC(hdc), ord(letter), 0, ctypes.byref(glyph), 0, None, identity)
-    return win32gui.GetTextMetrics(hdc)["Ascent"] - glyph.origin.y + glyph.height / 2
+    """글 줄의 맨 위에서 글자 몸통 가운데까지의 픽셀.
+
+    영문은 대문자 'H'(위 끝에서 밑선까지), 한글이 있으면 그 글의 글자들을 재서 가장 높은 위 끝과 아래 끝의 가운뎃값을 쓴다.
+    받침과 획 모양에 따라 글자마다 아래 끝이 1~2px 달라서 한 글자만 재면 어긋난다."""
+    identity = (ctypes.c_short * 8)(0, 1, 0, 0, 0, 0, 0, 1)  # MAT2 단위 행렬
+
+    def edges(letter):
+        glyph = GLYPHMETRICS()
+        windll.gdi32.GetGlyphOutlineW(wintypes.HDC(hdc), ord(letter), 0, ctypes.byref(glyph), 0, None, identity)
+        return glyph.origin.y, glyph.origin.y - glyph.height  # 밑선에서 위로 잰 값
+
+    hangul = [edges(c) for c in text if "가" <= c <= "힣"]
+    if hangul:
+        top, bottom = max(t for t, _ in hangul), sorted(b for _, b in hangul)[len(hangul) // 2]
+    else:
+        top, bottom = edges("H")[0], 0
+    return win32gui.GetTextMetrics(hdc)["Ascent"] - (top + bottom) / 2
 
 
 def draw_check(hdc, rect, theme, box, indent, text, radio, checked, item_state, focus):
@@ -1543,7 +1555,7 @@ def draw_check(hdc, rect, theme, box, indent, text, radio, checked, item_state, 
                                   (win32con.DFCS_BUTTONRADIO if radio else win32con.DFCS_BUTTONCHECK)
                                   | (win32con.DFCS_CHECKED if checked else 0)
                                   | (win32con.DFCS_INACTIVE if disabled else 0))
-    text_top = int(box_top + box / 2 - glyph_middle(hdc, text) + .5)
+    text_top = int(box_top + box / 2 - glyph_middle(hdc, text))  # 반 픽셀은 올린다(150%에서 한글이 내려앉지 않게)
     win32gui.SetBkMode(hdc, win32con.TRANSPARENT)
     win32gui.SetTextColor(hdc, win32api.GetSysColor(win32con.COLOR_GRAYTEXT if disabled else win32con.COLOR_WINDOWTEXT))
     width, height = win32gui.GetTextExtentPoint32(hdc, text)
