@@ -66,11 +66,19 @@ MODELS = {
 WM_TRAY = win32con.WM_USER + 20
 NIN_BALLOONUSERCLICK = win32con.WM_USER + 5
 ID_RUN, ID_QUIT, ID_LITE, ID_GENERAL, ID_FOLDER = 1001, 1002, 1003, 1004, 1005
-ID_SETTINGS = 1009
+ID_SETTINGS, ID_ORIGINAL = 1009, 1010
+WM_CLIPBOARDUPDATE = 0x031D
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PERSONAL_LNK = "클립보드 누끼.lnk"
 LANGUAGE_IDS = {1006: "auto", 1007: "en", 1008: "ko"}
 IDLE_UNLOAD = 5 * 60
+# 단축키는 설정에 (MOD_ALT 1 | MOD_CONTROL 2 | MOD_SHIFT 4) << 8 | 가상 키 하나의 정수로 적는다
+HOTKEY_MODS = ((2, win32con.VK_CONTROL, "Ctrl"), (1, win32con.VK_MENU, "Alt"), (4, win32con.VK_SHIFT, "Shift"))
+HOTKEY_KEYS = {ord(c): c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"}
+HOTKEY_KEYS.update({win32con.VK_F1 + n: f"F{n + 1}" for n in range(24)})
+# 복사, 저장, 찾기, 창 닫기, 확대 되돌리기처럼 대부분의 앱이 쓰는 짝
+COMMON_HOTKEYS = {2 << 8 | ord(c) for c in "ABCFHINOPRSTUVWXYZ0"} | {6 << 8 | ord(c) for c in "STVZ"} | {
+    1 << 8 | win32con.VK_F4, 2 << 8 | win32con.VK_F4, 4 << 8 | win32con.VK_F10}
 PNG_FORMAT = wcb.RegisterClipboardFormat("PNG")
 
 EN = {
@@ -78,6 +86,15 @@ EN = {
     "tip": "ClipNukki: double-click to remove the background",
     "welcome": "Copy an image, then double-click this icon.\n{model} downloads {size} on first use.",
     "run": "Remove background",
+    "original": "Copy the original again",
+    "original_done": "The original image is on the clipboard again. You can paste it.",
+    "original_files": "The files you copied are on the clipboard again. You can paste them.",
+    "original_partial": "Only part of the original could be copied again. If pasting doesn't work, copy it again from where you got it.",
+    "original_failed": "Could not copy the original again, so the clipboard was left as it is. Try again.",
+    "original_failed_partial": "Could not copy the original again, and only part of what was on the clipboard is left. Try again.",
+    "original_lost": "Could not copy the original again, and the clipboard is now empty. Try again.",
+    "original_changed": "The clipboard has changed, so it was left as it is.",
+    "original_tip": " Until you copy something else, you can copy the original again from the right-click menu.",
     "lite": "Standard (faster)",
     "general": "High quality (slower)",
     "download_label": "{model}, download {size}",
@@ -101,6 +118,7 @@ EN = {
     "no_image": "No image on the clipboard. Copy an image and try again.",
     "bad_image": "Could not read this image. It may be damaged or too large. Try another image.",
     "skipped": "The image already has a transparent background, so the clipboard was left as it is.",
+    "skipped_result": "The result is already on the clipboard, so it was left as it is. To run it again, first choose 'Copy the original again' from the right-click menu.",
     "done": "Background removed in {seconds:.1f}s. You can paste the result.",
     "memory": "Out of memory. Close other apps or switch to Standard.",
     "error": "Failed: {error}",
@@ -124,6 +142,21 @@ EN = {
     "how": "How to use",
     "how1": "1. Copy an image (Ctrl+C).",
     "how2": "2. Double-click the ClipNukki icon in the taskbar tray.",
+    "how2_key": "2. Double-click the ClipNukki icon in the taskbar tray, or press {keys}.",
+    "hk_unset": "You can also use a shortcut (optional)  Not set",
+    "hk_set": "Shortcut  {keys}",
+    "hk_off": "Shortcut  {keys}  Not working now",
+    "hk_choose": "Set",
+    "hk_change": "Change",
+    "hk_clear": "Clear",
+    "hk_press": "Press the keys you want. Press Esc to cancel.",
+    "hk_need": "Press it together with Ctrl, Alt, or Shift.",
+    "hk_keys": "Use a letter, a number, or F1 to F24 as the last key.",
+    "hk_typing": "That is used for typing. Try other keys.",
+    "hk_common": "Most apps already use that. Try other keys.",
+    "hk_win": "The Windows key can't be used. Try Ctrl, Alt, or Shift.",
+    "hk_taken": "Another app is using it, so it can't be set. Try other keys.",
+    "hk_start": "The shortcut {keys} isn't working now. You can change it in settings.",
     "how3": "3. When the \"done\" notice appears, paste (Ctrl+V).",
     "how_tip": "Can't see the icon? Look under ^ at the right end of the taskbar.",
     "s_ready": "Ready. Background removal uses the {model} model.",
@@ -153,10 +186,10 @@ EN = {
     "disk_full_old": "Not enough disk space to download the model ({need} needed). If you don't need them, you can delete the old model files (.old) this app left in the model folder.",
     "move_disk": "Not enough space in the new folder ({need} needed).",
     "clip_partial": "Background removed, but only some clipboard formats could be written. Some apps may paste it without transparency.",
-    "clip_restored": "Could not put the result on the clipboard, so the image you copied was put back. Try again.",
-    "clip_partial_restore": "Could not put the result on the clipboard, and only part of the image you copied could be put back. If pasting doesn't work, copy the image again.",
+    "clip_restored": "Could not put the result on the clipboard, so what you copied was put back. Try again.",
+    "clip_partial_restore": "Could not put the result on the clipboard, and only part of what you copied could be put back. If pasting doesn't work, copy it again.",
     "clip_other_formats": " Other content copied with it, such as text, was not put back.",
-    "clip_lost": "Could not put the result on the clipboard, and the original image could not be restored. Copy the image again.",
+    "clip_lost": "Could not put the result on the clipboard, and what you copied could not be put back. Copy it again.",
     "save_fail": "Could not save the setting, so the previous value is kept.\n{error}",
     "save_fail_short": "Could not save the setting: {error}",
     "err_access": "no permission, or another program is using the file",
@@ -178,6 +211,8 @@ EN = {
     "set_default": "Default",
     "set_autostart": "Start ClipNukki when Windows starts",
     "set_autostart_fail": "Could not change the startup setting: {error}",
+    "set_trim": "Crop empty space",
+    "trim_note": "Cuts off the empty space left after the background is removed, so the image gets smaller.",
     "set_language": "Language",
     "set_close": "Close",
     "set_busy_dl": "A download is already running.",
@@ -188,6 +223,15 @@ KO = {
     "tip": "클립보드 누끼: 더블클릭",
     "welcome": "이미지를 복사하고 이 아이콘을 더블클릭하세요.\n{model} 모델은 첫 사용 시 {size}를 내려받습니다.",
     "run": "누끼 따기",
+    "original": "원본 다시 복사",
+    "original_done": "원본 그림을 다시 복사했습니다. 붙여 넣으면 됩니다.",
+    "original_files": "복사했던 파일을 다시 복사했습니다. 붙여 넣으면 됩니다.",
+    "original_partial": "원본을 일부 형식만 다시 복사했습니다. 붙여 넣기가 안 되면 처음 복사한 곳에서 다시 복사해 주세요.",
+    "original_failed": "원본을 다시 복사하지 못해 클립보드를 그대로 두었습니다. 다시 시도해 주세요.",
+    "original_failed_partial": "원본을 다시 복사하지 못했고, 클립보드에 있던 것도 일부 형식만 남았습니다. 다시 시도해 주세요.",
+    "original_lost": "원본을 다시 복사하지 못했고 클립보드가 비었습니다. 다시 시도해 주세요.",
+    "original_changed": "클립보드가 바뀌어 지금 내용을 그대로 두었습니다.",
+    "original_tip": " 다른 것을 복사하기 전까지 오른쪽 메뉴에서 원본을 다시 복사할 수 있어요",
     "lite": "기본 (빠름)",
     "general": "고품질 (느림)",
     "download_label": "{model}, {size} 받기",
@@ -211,6 +255,7 @@ KO = {
     "no_image": "클립보드에 이미지가 없습니다. 이미지를 복사한 뒤 다시 눌러 주세요.",
     "bad_image": "이미지를 읽을 수 없습니다. 손상됐거나 너무 클 수 있습니다. 다른 이미지로 다시 시도해 주세요.",
     "skipped": "이미 배경이 투명해 클립보드를 그대로 두었습니다.",
+    "skipped_result": "클립보드에 이미 배경을 지운 결과가 있어 그대로 두었습니다. 다시 지우려면 오른쪽 메뉴에서 '원본 다시 복사'를 누른 뒤 다시 실행하세요.",
     "done": "누끼 완료. 붙여 넣으면 됩니다 ({seconds:.1f}초).",
     "memory": "메모리가 부족합니다. 다른 프로그램을 닫거나 기본 품질로 바꿔 보세요.",
     "error": "실패: {error}",
@@ -234,6 +279,21 @@ KO = {
     "how": "쓰는 법",
     "how1": "1. 이미지를 복사합니다 (Ctrl+C).",
     "how2": "2. 작업 표시줄 오른쪽의 클립보드 누끼 아이콘을 더블클릭합니다.",
+    "how2_key": "2. 작업 표시줄 오른쪽의 아이콘을 더블클릭하거나 {keys}{particle} 누릅니다.",
+    "hk_unset": "단축키로도 할 수 있어요(선택)  정하지 않음",
+    "hk_set": "단축키  {keys}",
+    "hk_off": "단축키  {keys}  지금 동작하지 않음",
+    "hk_choose": "정하기",
+    "hk_change": "바꾸기",
+    "hk_clear": "지우기",
+    "hk_press": "원하는 키를 누르세요. Esc를 누르면 취소됩니다",
+    "hk_need": "Ctrl, Alt, Shift 가운데 하나와 함께 눌러 주세요",
+    "hk_keys": "마지막 키는 글자, 숫자, F1~F24 가운데 하나로 눌러 주세요",
+    "hk_typing": "글을 쓸 때 누르는 키라 정할 수 없습니다. 다른 키를 눌러 보세요",
+    "hk_common": "이미 널리 쓰는 키라 정할 수 없습니다. 다른 키를 눌러 보세요",
+    "hk_win": "Windows 키는 쓸 수 없습니다. Ctrl, Alt, Shift로 눌러 보세요",
+    "hk_taken": "다른 앱이 쓰고 있어 정할 수 없습니다. 다른 키를 눌러 보세요",
+    "hk_start": "{keys} 단축키가 지금 동작하지 않습니다. 설정에서 다른 키로 바꿀 수 있습니다.",
     "how3": "3. \"누끼 완료\" 알림이 뜨면 붙여 넣습니다 (Ctrl+V).",
     "how_tip": "아이콘이 안 보이면 작업 표시줄 오른쪽의 ^ 안을 확인하세요.",
     "s_ready": "준비됐습니다. {model} 모델로 바로 누끼를 딸 수 있습니다.",
@@ -263,10 +323,10 @@ KO = {
     "disk_full_old": "디스크 공간이 부족해 모델을 받지 못했습니다({need} 필요). 모델 폴더에 이 앱이 남긴 옛 모델 파일(.old)은 필요 없으면 지워도 됩니다.",
     "move_disk": "새 폴더에 공간이 부족합니다({need} 필요).",
     "clip_partial": "누끼는 땄지만 클립보드에 일부 형식만 넣었습니다. 붙여 넣는 프로그램에 따라 투명 배경이 안 될 수 있습니다.",
-    "clip_restored": "결과를 클립보드에 넣지 못해, 복사했던 이미지를 다시 넣어 두었습니다. 다시 시도해 주세요.",
-    "clip_partial_restore": "결과를 클립보드에 넣지 못했고, 복사했던 이미지도 일부 형식만 다시 넣었습니다. 붙여 넣기가 안 되면 이미지를 다시 복사해 주세요.",
-    "clip_other_formats": " 이미지와 같이 복사돼 있던 글자 같은 다른 형식은 되돌리지 못했습니다.",
-    "clip_lost": "결과를 클립보드에 넣지 못했고 원래 이미지도 되돌리지 못했습니다. 이미지를 다시 복사해 주세요.",
+    "clip_restored": "결과를 클립보드에 넣지 못해, 복사했던 것을 다시 넣어 두었습니다. 다시 시도해 주세요.",
+    "clip_partial_restore": "결과를 클립보드에 넣지 못했고, 복사했던 것도 일부 형식만 다시 넣었습니다. 붙여 넣기가 안 되면 다시 복사해 주세요.",
+    "clip_other_formats": " 같이 복사돼 있던 글자 같은 다른 형식은 되돌리지 못했습니다.",
+    "clip_lost": "결과를 클립보드에 넣지 못했고 복사했던 것도 되돌리지 못했습니다. 다시 복사해 주세요.",
     "save_fail": "설정을 저장하지 못해 이전 값을 그대로 씁니다.\n{error}",
     "save_fail_short": "설정을 저장하지 못했습니다: {error}",
     "err_access": "권한이 없거나 다른 프로그램이 파일을 쓰는 중",
@@ -288,6 +348,8 @@ KO = {
     "set_default": "기본값",
     "set_autostart": "Windows를 켤 때 같이 시작",
     "set_autostart_fail": "시작 설정을 바꾸지 못했습니다: {error}",
+    "set_trim": "빈 여백 잘라내기",
+    "trim_note": "배경을 지운 뒤 남은 빈 공간을 잘라 그림이 작아집니다.",
     "set_language": "언어",
     "set_close": "닫기",
     "set_busy_dl": "이미 내려받는 중입니다.",
@@ -316,6 +378,31 @@ def log(msg):
         pass  # 기록을 못 남긴다고 하던 일(모델 되돌리기 등)을 멈추지 않는다
 
 
+def hotkey_problem(mods, vk):
+    """단축키로 받지 않는 까닭의 문구 키. 받아도 되면 None."""
+    if not mods:
+        return "hk_need"
+    if vk not in HOTKEY_KEYS:
+        return "hk_keys"
+    if mods == 4 and vk < win32con.VK_F1:
+        return "hk_typing"
+    return "hk_common" if mods << 8 | vk in COMMON_HOTKEYS else None
+
+
+def types_text(mods, vk):
+    """Ctrl+Alt(AltGr)로 글자를 쓰는 자판에서 이 짝이 글자를 내는지. 지금 자판만 본다."""
+    if mods & 3 != 3:
+        return False
+    state, text = (ctypes.c_ubyte * 256)(), ctypes.create_unicode_buffer(8)
+    for bit, key, _ in HOTKEY_MODS:
+        state[key] = 0x80 if mods & bit else 0
+    return windll.user32.ToUnicode(vk, 0, state, text, 8, 4) != 0 and text[0] >= " "  # 4: 자판 상태를 바꾸지 않는다
+
+
+def hotkey_text(value):
+    return "+".join([name for bit, _, name in HOTKEY_MODS if value >> 8 & bit] + [HOTKEY_KEYS[value & 0xFF]])
+
+
 def load_config():
     try:
         with open(CONFIG, encoding="utf-8") as f:
@@ -331,6 +418,13 @@ def load_config():
         cfg["language"] = "ko" if PERSONAL_DIR else "auto"
     if not isinstance(cfg.get("model_dir"), str) or not cfg["model_dir"].strip():
         cfg.pop("model_dir", None)
+    hotkey = cfg.get("hotkey")
+    if type(hotkey) is not int or not 0 < hotkey < 8 << 8 or hotkey_problem(hotkey >> 8, hotkey & 0xFF):
+        cfg.pop("hotkey", None)
+    if cfg.get("trim") is not True:
+        cfg.pop("trim", None)
+    if cfg.get("original_tip") is not True:
+        cfg.pop("original_tip", None)
     return cfg
 
 
@@ -835,6 +929,10 @@ def get_session(progress):
             path = download_model(key, progress)
             progress(tr("loading"))
             import onnxruntime as ort
+            try:
+                ort.disable_telemetry_events()  # 공식 빌드는 사용 정보 수집이 기본으로 켜져 있다
+            except Exception as e:
+                log(f"could not turn off onnxruntime telemetry: {e!r}")
             opts = ort.SessionOptions()
             opts.enable_cpu_mem_arena = False
             opts.enable_mem_pattern = False
@@ -949,6 +1047,13 @@ def already_transparent(img):
     """Only near-zero alpha (0–9) counts as background for the 5% rule."""
     hist = img.getchannel("A").histogram()
     return sum(hist[:10]) * 20 > img.width * img.height
+
+
+def trim_empty(img):
+    """알파가 있는 곳만 남게 네모로 자른다. 전부 투명하면 그대로 둔다."""
+    # 모델이 빈 배경에 남기는 얼룩은 거의 알파 1~3이다. 5부터 남기면 잘린 자리도 불투명도 2%를 넘지 않는다.
+    box = img.getchannel("A").point(lambda a: 255 if a >= 5 else 0).getbbox()
+    return img.crop(box) if box else img
 
 
 @contextmanager
@@ -1070,20 +1175,86 @@ def write_clipboard_image(img, stamp, hwnd):
                 written.append(fmt)
             except pywintypes.error as e:
                 log(f"clipboard write failed for format {fmt}: {e!r}")
-        if written:
-            return "ok" if len(written) == 3 else "partial"
-        # 결과를 하나도 못 넣었으면 원래 이미지를 되돌린다(이미지 형식과 탐색기 파일 목록).
-        restored = 0
-        for fmt, data in saved:
-            try:
-                wcb.SetClipboardData(fmt, data)
-                restored += 1
-            except pywintypes.error as e:
-                log(f"clipboard restore failed for format {fmt}: {e!r}")
-        # 보관하지 못한 형식(missed)도 되돌릴 대상에 넣어 판정한다. 하나라도 빠지면 '전부 되돌림'이 아니다.
-        if saved and restored == len(saved) and not missed:
-            return "restored"
-        return "partial_restore" if restored else "lost"
+        if not written:
+            # 결과를 하나도 못 넣었으면 원래 이미지를 되돌린다(이미지 형식과 탐색기 파일 목록).
+            restored = put_back(saved)
+            # 보관하지 못한 형식(missed)도 되돌릴 대상에 넣어 판정한다. 하나라도 빠지면 '전부 되돌림'이 아니다.
+            if saved and restored == len(saved) and not missed:
+                return "restored"
+            return "partial_restore" if restored else "lost"
+    keep_original(saved, missed, hwnd, True)
+    return "ok" if len(written) == 3 else "partial"
+
+
+def put_back(saved):
+    """snapshot_clipboard가 보관한 형식을 다시 넣고, 넣은 개수를 돌려준다. EmptyClipboard 뒤에 부른다."""
+    restored = 0
+    for fmt, data in saved:
+        try:
+            wcb.SetClipboardData(fmt, data)
+            restored += 1
+        except pywintypes.error as e:
+            log(f"clipboard restore failed for format {fmt}: {e!r}")
+    return restored
+
+
+# 마지막으로 누끼를 딴 그림의 원본: (snapshot_clipboard가 보관한 형식, 그때 읽지 못한 형식 수,
+# 우리가 넣은 뒤의 클립보드 번호, 지금 클립보드에 누끼 결과가 있는지).
+# 메모리에만 둔다. 번호가 달라지면 사용자가 다른 것을 복사한 것이라 버린다.
+_original = None
+_original_lock = threading.Lock()
+
+
+def keep_original(saved, missed, hwnd, is_result):
+    """클립보드를 닫은 뒤에 부른다. 닫을 때 번호가 오르는 경우가 있어도 우리 번호로 적히게 한다."""
+    global _original
+    with _original_lock:
+        stamp = wcb.GetClipboardSequenceNumber()
+        # 번호를 읽기 전에 다른 앱이 새로 복사했으면 주인이 바뀌어 있다
+        try:
+            ours = wcb.GetClipboardOwner() == hwnd
+        except pywintypes.error:  # 주인 없이 바뀌었다
+            ours = False
+        _original = (saved, missed, stamp, is_result) if saved and ours else None
+
+
+def current_original():
+    """지금 되돌릴 수 있는 원본 또는 None. 클립보드가 바뀌었으면 원본을 버린다."""
+    global _original
+    with _original_lock:
+        if _original and wcb.GetClipboardSequenceNumber() != _original[2]:
+            _original = None
+        return _original
+
+
+def copy_original(hwnd):
+    global _original
+    original = current_original()
+    if not original:
+        return False, tr("original_changed")
+    saved, missed, stamp, is_result = original
+    with open_clipboard(hwnd):
+        if wcb.GetClipboardSequenceNumber() != stamp:
+            return False, tr("original_changed")
+        current, unread = snapshot_clipboard()
+        wcb.EmptyClipboard()
+        restored = put_back(saved)
+        kept = 0 if restored else put_back(current)
+    done = restored == len(saved)
+    if done:
+        with _original_lock:
+            _original = None
+    else:
+        keep_original(saved, missed, hwnd, is_result and kept > 0)  # 다시 눌러 볼 수 있게 남긴다
+    if not restored:
+        if not kept:
+            return False, tr("original_lost")
+        return False, tr("original_failed_partial" if unread or kept < len(current) else "original_failed")
+    if missed or not done:
+        text = "original_partial"
+    else:
+        text = "original_files" if saved[0][0] == win32con.CF_HDROP else "original_done"  # 그림이 있으면 그림이 앞이다
+    return done, tr(text) + (tr("clip_other_formats") if last_restore_dropped_other else "")
 
 
 # 되돌리는 형식: 이미지(PNG, DIBV5, DIB)와 탐색기 파일 목록. 클립보드의 나머지 형식(글자, HTML, 앱 전용 형식,
@@ -1094,13 +1265,16 @@ last_restore_dropped_other = False
 
 def has_other_formats():
     """이미지와 파일 목록 말고 다른 형식이 같이 있었는지(되돌리지 못한다고 정확히 알리려고). 클립보드가 열린 상태에서 부른다."""
+    # 탐색기는 파일 목록에 늘 탐색기용 형식을 붙인다. 그림 없이 파일만 있으면 글자가 있을 때만 센다.
+    files_only = wcb.IsClipboardFormatAvailable(win32con.CF_HDROP) and not any(
+        wcb.IsClipboardFormatAvailable(f) for f in (PNG_FORMAT, win32con.CF_DIBV5, win32con.CF_DIB))
     fmt = 0
     try:
         while True:
             fmt = wcb.EnumClipboardFormats(fmt)
             if not fmt:
                 return False
-            if fmt not in IMAGE_FAMILY and fmt != PNG_FORMAT:
+            if fmt == win32con.CF_UNICODETEXT or not files_only and fmt not in IMAGE_FAMILY and fmt != PNG_FORMAT:
                 return True
     except pywintypes.error:
         return False
@@ -1135,6 +1309,9 @@ def snapshot_clipboard():
 
 
 def process_clipboard(hwnd, progress=lambda s: None):
+    original = current_original()
+    if original and original[3]:  # 클립보드에 우리가 넣은 결과가 그대로 있다
+        return True, tr("skipped_result")
     img, stamp, unreadable = read_clipboard_image()
     if img is None:
         return False, tr("bad_image" if unreadable else "no_image")
@@ -1143,6 +1320,8 @@ def process_clipboard(hwnd, progress=lambda s: None):
         out, skipped = remove_bg(img, progress)
     if skipped:
         return True, tr("skipped")
+    if "trim" in config:
+        out = trim_empty(out)
     result = write_clipboard_image(out, stamp, hwnd)
     if result == "changed":
         return False, tr("clipboard_changed")
@@ -1269,12 +1448,12 @@ def to_front(hwnd):
 class SettingsWindow:
     """트레이 메뉴의 설정 창. 값은 Tray의 set_*와 config.json 하나로 저장한다.
 
-    위에서부터 준비 상태(받기 진행), 쓰는 법, 모델 비교, 자주 쓰는 설정, 고급 설정(접힘), 저장 안내 순서다.
+    위에서부터 준비 상태(받기 진행), 쓰는 법(단축키), 모델 비교, 자주 쓰는 설정, 고급 설정(접힘), 저장 안내 순서다.
     줄(row)마다 보이는지 여부가 바뀌면 place()가 아래 줄을 당기고 창 높이를 맞춘다.
     """
     CLASS = "ClipNukkiSettings"
     ID_LITE, ID_GENERAL, ID_GET, ID_CHANGE, ID_OPEN, ID_DEFAULT, ID_AUTO, ID_LANG, ID_CLOSE = range(2001, 2010)
-    ID_ADVANCED = 2010
+    ID_ADVANCED, ID_HOTKEY, ID_NO_HOTKEY, ID_TRIM = 2010, 2011, 2012, 2013
     TIMER = 1
     WIDTH = 560
     current = None
@@ -1283,6 +1462,8 @@ class SettingsWindow:
     last_note = ""
     last_tone = "ok"
     expanded = False
+    waiting = None  # 새 단축키를 기다리는 동안 그 자리에 보일 문구 키
+    wait_start = 0  # 기다리게 한 클릭의 메시지 시각
     # 표 열: (x, 폭) 96 DPI 기준
     COLS = {"name": (28, 112), "speed": (148, 70), "quality": (222, 84), "download": (310, 78),
             "memory": (392, 80), "status": (476, 68)}
@@ -1313,7 +1494,8 @@ class SettingsWindow:
                 (win32con.WM_DESTROY, "on_destroy"), (win32con.WM_NCDESTROY, "on_ncdestroy"),
                 (win32con.WM_CLOSE, "on_close"), (win32con.WM_CTLCOLORSTATIC, "on_color"),
                 (win32con.WM_VSCROLL, "on_vscroll"), (win32con.WM_MOUSEWHEEL, "on_wheel"),
-                (win32con.WM_HSCROLL, "on_hscroll"), (0x020E, "on_hwheel"))}  # WM_MOUSEHWHEEL
+                (win32con.WM_HSCROLL, "on_hscroll"), (win32con.WM_KILLFOCUS, "on_killfocus"),
+                (0x020E, "on_hwheel"))}  # WM_MOUSEHWHEEL
             win32gui.RegisterClass(wc)
             # 스크롤되는 위쪽 영역. 안의 컨트롤 알림은 창으로 넘긴다.
             pc = win32gui.WNDCLASS()
@@ -1413,11 +1595,20 @@ class SettingsWindow:
         self.get = self.add("BUTTON", "", self.ID_GET, 60, 0, 190, 28, win32con.BS_PUSHBUTTON | tab | grp)
         self.progress = self.add("msctls_progress32", "", 0, 262, 7, W - 278, 14)
         self.separator()
-        self.row("how", 106)
+        self.row("how", 62)
         self.label(tr("how"), 16, 0, W - 32, bold=True)
-        for i in (1, 2, 3):
-            self.label(tr(f"how{i}"), 28, 2 + i * 20, W - 44)
-        self.label(tr("how_tip"), 28, 84, W - 44, color="gray")
+        self.label(tr("how1"), 28, 22, W - 44)
+        self.how2 = self.label("", 28, 42, W - 44)
+        self.row("hotkey", 34)
+        self.hotkey = self.label("", 40, 6, W - 252)
+        self.choose = self.add("BUTTON", "", self.ID_HOTKEY, W - 204, 0, 90, 28, win32con.BS_PUSHBUTTON | tab | grp)
+        self.clear = self.add("BUTTON", tr("hk_clear"), self.ID_NO_HOTKEY, W - 106, 0, 90, 28,
+                              win32con.BS_PUSHBUTTON | tab)
+        self.row("hotkey_wait", 34)
+        self.wait = self.label("", 40, 6, W - 56)
+        self.row("how3", 44)
+        self.label(tr("how3"), 28, 0, W - 44)
+        self.label(tr("how_tip"), 28, 22, W - 44, color="gray")
         self.separator()
         self.row("model", 100)
         self.label(tr("set_quality"), 16, 0, W - 32, bold=True)
@@ -1442,15 +1633,18 @@ class SettingsWindow:
         self.row("lowmem", 40)
         self.lowmem = self.label("", 28, 0, W - 44, 34, color="warn")
         self.separator()
-        self.row("general", 100)
+        self.row("general", 150)
         self.auto = self.add("BUTTON", tr("set_autostart"), self.ID_AUTO, 16, 0, W - 32, 22,
                              win32con.BS_AUTOCHECKBOX | tab | grp)
-        self.label(tr("set_language"), 16, 36, 100)
-        self.lang = self.add("COMBOBOX", "", self.ID_LANG, 124, 32, 200, 120,
+        self.trim = self.add("BUTTON", tr("set_trim"), self.ID_TRIM, 16, 28, W - 32, 22,
+                             win32con.BS_AUTOCHECKBOX | tab | grp)
+        self.label(tr("trim_note"), 34, 52, W - 50, color="gray")
+        self.label(tr("set_language"), 16, 86, 100)
+        self.lang = self.add("COMBOBOX", "", self.ID_LANG, 124, 82, 200, 120,
                              win32con.CBS_DROPDOWNLIST | win32con.WS_VSCROLL | tab | grp)
         for language in LANGUAGE_IDS.values():
             win32gui.SendMessage(self.lang, win32con.CB_ADDSTRING, 0, self.language_label(language))
-        self.advanced = self.add("BUTTON", "", self.ID_ADVANCED, 16, 68, 200, 28, win32con.BS_PUSHBUTTON | tab | grp)
+        self.advanced = self.add("BUTTON", "", self.ID_ADVANCED, 16, 118, 200, 28, win32con.BS_PUSHBUTTON | tab | grp)
         self.row("adv", 96)
         self.label(tr("set_location"), 16, 8, W - 32, bold=True)
         self.folder = self.label("", 28, 32, W - 44, 22, style=0x1000 | 0x200 | 0x8000)  # SUNKEN|CENTERIMAGE|ENDELLIPSIS
@@ -1474,6 +1668,7 @@ class SettingsWindow:
             hidden.add("action")
         if not self.lowmem_text():
             hidden.add("lowmem")
+        hidden.add("hotkey" if self.waiting else "hotkey_wait")
         if not SettingsWindow.expanded:
             hidden.add("adv")
         return hidden
@@ -1532,7 +1727,7 @@ class SettingsWindow:
         for row in self.rows:
             show = row["name"] not in hidden
             for hwnd, x, dy, w, h in row["items"]:
-                on = show and (hwnd != self.progress or progress_on)
+                on = show and (hwnd != self.progress or progress_on) and (hwnd != self.clear or "hotkey" in config)
                 if show:
                     x_px, w_px = scale(x) - self.hscroll, scale(w)
                     if row["pinned"]:
@@ -1683,6 +1878,16 @@ class SettingsWindow:
             self.set_text(self.get, tr("b_get", size=model_size(key)))
         win32gui.EnableWindow(self.get, not busy_any and not _moving.is_set() and status != "have")
         win32gui.SendMessage(self.progress, 0x0402, percent if status == "busy" else 0, 0)  # PBM_SETPOS
+        hotkey = config.get("hotkey")
+        key_name = hotkey_text(hotkey) if hotkey else ""
+        working = self.tray.hotkey_on
+        particle = "을" if key_name[-1:] in "LMNR013678" else "를"  # 읽었을 때 받침으로 끝나는 글자와 숫자
+        self.set_text(self.how2, tr("how2_key" if working else "how2", keys=key_name, particle=particle))
+        self.colors[self.hotkey] = "warn" if hotkey and not working else "status"
+        self.set_text(self.hotkey, tr(("hk_set" if working else "hk_off") if hotkey else "hk_unset", keys=key_name))
+        self.set_text(self.choose, tr("hk_change" if hotkey else "hk_choose"))
+        self.colors[self.wait] = "status" if self.waiting == "hk_press" else "warn"
+        self.set_text(self.wait, tr(self.waiting or "hk_press"))
         self.set_text(self.lowmem, self.lowmem_text())
         self.set_text(self.advanced, tr("adv_hide" if SettingsWindow.expanded else "adv_show"))
         self.set_text(self.folder, models_dir())
@@ -1692,9 +1897,10 @@ class SettingsWindow:
         checked = int(autostart_enabled())
         if win32gui.SendMessage(self.auto, win32con.BM_GETCHECK, 0, 0) != checked:
             win32gui.SendMessage(self.auto, win32con.BM_SETCHECK, checked, 0)
+        win32gui.SendMessage(self.trim, win32con.BM_SETCHECK, int("trim" in config), 0)
         win32gui.SendMessage(self.lang, win32con.CB_SETCURSEL, list(LANGUAGE_IDS.values()).index(config["language"]), 0)
         hidden = self.visible_rows(status)
-        layout = (tuple(sorted(hidden)), status == "busy", win32gui.GetWindowText(self.lowmem))
+        layout = (tuple(sorted(hidden)), status == "busy", win32gui.GetWindowText(self.lowmem), bool(hotkey))
         if layout != self.layout_key:
             self.layout_key = layout
             self.place(hidden, status == "busy")
@@ -1731,6 +1937,16 @@ class SettingsWindow:
             self.start_download()
         elif cid == self.ID_ADVANCED:
             SettingsWindow.expanded = not SettingsWindow.expanded
+        elif cid == self.ID_HOTKEY:
+            # 버튼이 숨으므로 창이 직접 초점을 받는다. 창이 초점을 잃으면 on_killfocus가 취소한다.
+            win32gui.SetFocus(self.hwnd)
+            self.waiting = "hk_press"
+            self.wait_start = windll.user32.GetMessageTime()
+        elif cid == self.ID_NO_HOTKEY:
+            if self.saved(self.tray.set_hotkey, None):
+                self.say(tr("n_language"))
+            self.refresh()
+            win32gui.SetFocus(self.choose)
         elif cid == self.ID_CHANGE:
             self.change_folder()
         elif cid == self.ID_DEFAULT:
@@ -1752,6 +1968,9 @@ class SettingsWindow:
                 self.message(tr("set_autostart_fail", error=e), win32con.MB_OK | win32con.MB_ICONWARNING)
             else:
                 self.say(tr("n_auto"))
+        elif cid == self.ID_TRIM:
+            if self.saved(self.tray.set_trim, bool(win32gui.SendMessage(self.trim, win32con.BM_GETCHECK, 0, 0))):
+                self.say(tr("n_model"))
         elif cid == self.ID_LANG and code == win32con.CBN_SELCHANGE:
             index = win32gui.SendMessage(self.lang, win32con.CB_GETCURSEL, 0, 0)
             if not self.saved(self.tray.set_language, list(LANGUAGE_IDS.values())[index]):
@@ -1766,6 +1985,60 @@ class SettingsWindow:
             win32gui.DestroyWindow(self.hwnd)
             return 0
         self.refresh()
+        return 0
+
+    def take_message(self, msg):
+        """단축키를 기다리는 동안 메시지 루프가 먼저 묻는다. True면 다 쓴 키라 Tab 이동이나 버튼으로 보내지 않는다."""
+        if not self.waiting:
+            return False
+        if msg.message in (win32con.WM_LBUTTONDOWN, win32con.WM_RBUTTONDOWN, win32con.WM_MBUTTONDOWN,
+                           win32con.WM_NCLBUTTONDOWN, win32con.WM_NCRBUTTONDOWN):
+            # "정하기"를 더블클릭하면 두 번째 누름이 버튼이 숨은 자리에 들어온다. 그것은 취소로 보지 않는다.
+            if msg.message != win32con.WM_LBUTTONDOWN or \
+                    msg.time - self.wait_start & 0xFFFFFFFF > windll.user32.GetDoubleClickTime():
+                self.stop_waiting()
+            return False
+        if not win32con.WM_KEYFIRST <= msg.message <= win32con.WM_KEYLAST:
+            return False
+        # 누르고 있어 되풀이된 키(30번 비트)는 보지 않는다. 엔터로 "정하기"를 눌렀을 때 그 엔터가 바로 들어온다.
+        if msg.message in (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN) and not msg.lParam & 1 << 30:
+            vk = msg.wParam
+            if vk == win32con.VK_PROCESSKEY:  # 한글 입력기가 먼저 가져간 키
+                vk = windll.imm32.ImmGetVirtualKey(msg.hWnd)
+            self.on_key(vk)
+        return True
+
+    def on_key(self, vk):
+        if vk in (win32con.VK_CONTROL, win32con.VK_MENU, win32con.VK_SHIFT, win32con.VK_LWIN, win32con.VK_RWIN):
+            return
+        mods = sum(bit for bit, key, _ in HOTKEY_MODS if win32api.GetKeyState(key) < 0)
+        if vk == win32con.VK_ESCAPE and not mods:
+            self.stop_waiting()
+            return
+        if win32api.GetKeyState(win32con.VK_LWIN) < 0 or win32api.GetKeyState(win32con.VK_RWIN) < 0:
+            problem = "hk_win"
+        else:
+            problem = hotkey_problem(mods, vk) or ("hk_typing" if types_text(mods, vk) else None)
+        if not problem:
+            try:
+                if self.saved(self.tray.set_hotkey, mods << 8 | vk):
+                    self.say(tr("n_language"))
+                self.stop_waiting()
+                return
+            except HotkeyTaken:
+                problem = "hk_taken"
+        self.waiting = problem
+        self.refresh()
+
+    def stop_waiting(self):
+        self.waiting = None
+        self.refresh()
+        win32gui.SetFocus(self.choose)
+
+    def on_killfocus(self, hwnd, msg, wparam, lparam):
+        if self.waiting:
+            self.waiting = None
+            self.refresh()
         return 0
 
     def saved(self, func, *args):
@@ -1864,6 +2137,7 @@ class SettingsWindow:
 
     def on_destroy(self, hwnd, msg, wparam, lparam):
         windll.user32.KillTimer(hwnd, self.TIMER)
+        self.waiting = None
         return 0
 
     def on_ncdestroy(self, hwnd, msg, wparam, lparam):
@@ -1875,6 +2149,10 @@ class SettingsWindow:
             if icon:
                 win32gui.DestroyIcon(icon)
         return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
+
+
+def removing():
+    return _busy.locked() and _job == "busy_run"
 
 
 def busy_text():
@@ -1901,8 +2179,16 @@ def icon_file():
     return icon
 
 
+class HotkeyTaken(Exception):
+    pass
+
+
 class Tray:
-    ICON_TIMER = 1
+    ICON_TIMER, HELD_TIMER = 1, 2
+    hotkey_id = 1
+    hotkey_on = False  # 설정에 적힌 단축키가 지금 등록돼 있는지
+    hotkey_notice = False
+    hotkey_held = False  # 정하면서 누른 키를 아직 안 뗐다
 
     def __init__(self):
         icon = icon_file()
@@ -1917,12 +2203,19 @@ class Tray:
             win32gui.RegisterWindowMessage("TaskbarCreated"): self.on_taskbar,
             win32con.WM_TIMER: self.on_timer,
             win32con.WM_COMMAND: self.on_command,
+            win32con.WM_HOTKEY: self.on_hotkey,
+            WM_CLIPBOARDUPDATE: self.on_clipboard,
             win32con.WM_DESTROY: self.on_destroy,
         }
         win32gui.RegisterClass(wc)
         self.hwnd = win32gui.CreateWindow(wc.lpszClassName, APP, 0, 0, 0, 0, 0, 0, 0, wc.hInstance, None)
         self.hicon = win32gui.LoadImage(wc.hInstance, icon, win32con.IMAGE_ICON, 0, 0,
                                         win32con.LR_LOADFROMFILE | win32con.LR_DEFAULTSIZE)
+        if not windll.user32.AddClipboardFormatListener(self.hwnd):
+            log("could not watch the clipboard")  # 그래도 메뉴를 열거나 되돌릴 때 번호를 견주므로 새 복사를 덮지는 않는다
+        if "hotkey" in config:
+            self.hotkey_on = self.register_hotkey(self.hotkey_id, config["hotkey"])
+            self.hotkey_notice = not self.hotkey_on
         self.show_icon()
 
     def prepare_models(self):
@@ -1938,11 +2231,18 @@ class Tray:
         # 올리기가 시간 초과로 실패해도 실제로는 올라가 있을 수 있어, 고치기가 되면 이미 있는 것으로 본다
         if self.set_tip(None, add=True) or self.set_tip(None):
             windll.user32.KillTimer(self.hwnd, self.ICON_TIMER)
+            if self.hotkey_notice:  # 켤 때 단축키를 등록하지 못했다. 아이콘이 있어야 알림이 떠서 여기서 한 번 알린다
+                self.hotkey_notice = False
+                self.set_tip(None, balloon=tr("hk_start", keys=hotkey_text(config["hotkey"])), settings=True)
         else:
             windll.user32.SetTimer(self.hwnd, self.ICON_TIMER, 5000, None)
 
     def on_timer(self, hwnd, msg, wparam, lparam):
-        self.show_icon()
+        if wparam != self.HELD_TIMER:
+            self.show_icon()
+        elif not (self.hotkey_held and windll.user32.GetAsyncKeyState(config.get("hotkey", 0) & 0xFF) & 0x8000):
+            self.hotkey_held = False
+            windll.user32.KillTimer(hwnd, self.HELD_TIMER)
         return 0
 
     def set_tip(self, tip, add=False, balloon=None, error=False, settings=False):
@@ -1986,7 +2286,12 @@ class Tray:
         try:
             ok, msg = process_clipboard(self.hwnd, progress)
             log(msg)
-            self.set_tip(tr("tip"), balloon=msg, error=not ok)
+            tip = ok and "original_tip" not in config and current_original()
+            if self.set_tip(tr("tip"), balloon=msg + (tr("original_tip") if tip else ""), error=not ok) and tip:
+                try:
+                    update_config(original_tip=True)
+                except OSError as e:
+                    log(f"could not save original_tip: {e!r}")  # 다음에 한 번 더 보일 뿐이다
         except DownloadError as e:
             log(traceback.format_exc())
             self.set_tip(tr("tip"), balloon=str(e), error=True, settings=True)
@@ -1997,6 +2302,17 @@ class Tray:
             _busy.release()
             schedule_unload()
 
+    def restore_original(self):
+        if removing():  # 메뉴를 열어 둔 사이에 단축키로 시작했을 수 있다
+            self.set_tip(None, balloon=busy_text())
+            return
+        try:
+            ok, msg = copy_original(self.hwnd)
+        except (RuntimeError, MemoryError, pywintypes.error) as e:
+            log(traceback.format_exc())
+            ok, msg = False, str(e) if isinstance(e, RuntimeError) else tr("original_failed")
+        self.set_tip(None, balloon=msg, error=not ok)
+
     # set_*는 저장에 실패하면 OSError를 그대로 낸다(실행 중 설정도 바뀌지 않음). 부른 쪽이 안내한다.
     def set_model(self, key):
         if config["model"] == key:
@@ -2004,6 +2320,9 @@ class Tray:
         update_config(model=key)
         note = "" if os.path.exists(model_path(key)) else tr("next_download", size=model_size(key))
         self.set_tip(tr("tip"), balloon=tr("quality", model=tr(key)) + note)
+
+    def set_trim(self, on):
+        update_config(trim=on or None)
 
     def set_model_dir(self, path):
         update_config(model_dir=path or None)
@@ -2022,6 +2341,47 @@ class Tray:
         if config["language"] != language:
             update_config(language=language)
             self.set_tip(tr("tip"))
+
+    def register_hotkey(self, hotkey_id, value):
+        ok = bool(windll.user32.RegisterHotKey(self.hwnd, hotkey_id, value >> 8 | 0x4000, value & 0xFF))  # MOD_NOREPEAT
+        if not ok:
+            log(f"could not register shortcut {hotkey_text(value)}")
+        return ok
+
+    def set_hotkey(self, value):
+        """새 단축키를 먼저 등록해 보고, 저장까지 되면 전 것을 푼다. 등록이 안 되면 HotkeyTaken. None은 지우기."""
+        if value and value == config.get("hotkey") and self.hotkey_on:
+            return
+        new_id = 3 - self.hotkey_id  # 전 단축키와 겹치지 않는 번호(1과 2를 번갈아 쓴다)
+        # 누른 채로 등록하면 키 되풀이가 단축키로 들어오므로, 뗄 때까지는 듣지 않는다. 저장하는 사이에 뗄 수 있어 먼저 본다
+        held = bool(value and windll.user32.GetAsyncKeyState(value & 0xFF) & 0x8000)
+        if value and not self.register_hotkey(new_id, value):
+            raise HotkeyTaken
+        try:
+            update_config(hotkey=value)
+        except OSError:
+            if value:
+                windll.user32.UnregisterHotKey(self.hwnd, new_id)
+            raise
+        if self.hotkey_on:
+            windll.user32.UnregisterHotKey(self.hwnd, self.hotkey_id)
+        self.hotkey_id, self.hotkey_on = new_id, bool(value)
+        self.hotkey_held = held
+        if self.hotkey_held:
+            windll.user32.SetTimer(self.hwnd, self.HELD_TIMER, 30, None)
+
+    def on_clipboard(self, hwnd, msg, wparam, lparam):
+        current_original()
+        return 0
+
+    def on_hotkey(self, hwnd, msg, wparam, lparam):
+        window = SettingsWindow.current
+        if window and window.waiting:  # 새 키를 기다리는데 지금 단축키를 눌렀다. 그대로 두겠다는 뜻이다
+            window.stop_waiting()
+            return 0
+        if self.hotkey_held:
+            return 0
+        return self.on_tray(hwnd, msg, wparam, win32con.WM_LBUTTONDBLCLK)
 
     def try_save(self, func, *args):
         """트레이 메뉴에서 바꿀 때. 저장 실패는 알림으로 알린다."""
@@ -2043,6 +2403,8 @@ class Tray:
         elif lparam == win32con.WM_RBUTTONUP:
             menu = win32gui.CreatePopupMenu()
             win32gui.AppendMenu(menu, win32con.MF_STRING, ID_RUN, tr("run"))
+            flag = win32con.MF_STRING | (0 if current_original() and not removing() else win32con.MF_GRAYED)
+            win32gui.AppendMenu(menu, flag, ID_ORIGINAL, tr("original"))
             win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
             for key, mid in (("lite", ID_LITE), ("general", ID_GENERAL)):
                 label = tr(key)
@@ -2075,6 +2437,8 @@ class Tray:
         cmd = win32api.LOWORD(wparam)
         if cmd == ID_RUN:
             threading.Thread(target=self.run_job, daemon=True).start()
+        elif cmd == ID_ORIGINAL:
+            self.restore_original()
         elif cmd == ID_LITE:
             self.try_save(self.set_model, "lite")
         elif cmd == ID_GENERAL:
@@ -2095,6 +2459,9 @@ class Tray:
         return 0
 
     def on_destroy(self, hwnd, msg, wparam, lparam):
+        if self.hotkey_on:
+            windll.user32.UnregisterHotKey(self.hwnd, self.hotkey_id)
+        windll.user32.RemoveClipboardFormatListener(self.hwnd)
         try:
             win32gui.Shell_NotifyIcon(win32gui.NIM_DELETE, (self.hwnd, 0))
         except pywintypes.error as e:
@@ -2127,6 +2494,8 @@ def main():
     msg = wintypes.MSG()
     while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
         current = SettingsWindow.current
+        if current and user32.IsWindow(current.hwnd) and current.take_message(msg):
+            continue
         if current and user32.IsWindow(current.hwnd) and user32.IsDialogMessageW(current.hwnd, ctypes.byref(msg)):
             if msg.message == win32con.WM_KEYDOWN and msg.wParam == win32con.VK_TAB:
                 current.on_focus_change(user32.GetFocus())

@@ -216,6 +216,16 @@ class ModelFileTest(ModelsTestCase):
         tray.download_job("lite")
         self.assertEqual(tray.set_tip.call_args[1]["balloon"], app.tr("set_dl_done", model=app.tr("lite")))
 
+    def test_engine_telemetry_is_off_before_the_model_loads(self):
+        self.write(self.old, "lite", b"lite-model")
+        for error in (None, RuntimeError("no telemetry switch")):  # 못 꺼도 배경 지우기는 된다
+            onnxruntime = mock.Mock()
+            onnxruntime.disable_telemetry_events.side_effect = error
+            with mock.patch.dict("sys.modules", onnxruntime=onnxruntime), mock.patch.object(app, "_session", None):
+                self.assertIs(app.get_session(lambda text: None), onnxruntime.InferenceSession.return_value)
+            calls = [name for name, _, _ in onnxruntime.mock_calls]
+            self.assertLess(calls.index("disable_telemetry_events"), calls.index("InferenceSession"))
+
     def test_damaged_file_that_cannot_be_set_aside(self):
         path = os.path.join(self.old, "lite")
         damaged, unread, missing, ready = (app.tr(text, model="Standard", size=app.model_size("lite"))
@@ -241,8 +251,9 @@ class ModelFileTest(ModelsTestCase):
         window = app.SettingsWindow.__new__(app.SettingsWindow)
         window.radio, window.state = {"lite": 1, "general": 2}, {"lite": 3, "general": 4}
         for hwnd, name in enumerate(("status", "get", "progress", "lowmem", "advanced", "folder", "reset", "change",
-                                     "auto", "lang"), 5):
+                                     "auto", "lang", "how2", "hotkey", "choose", "wait", "trim"), 5):
             setattr(window, name, hwnd)
+        window.tray = mock.Mock(hotkey_on=False)
         window.colors, window.layout_key, window.place = {}, None, mock.Mock()
         opened, seen, locked, texts, real = [], [], [], {}, app._stat_key
 
@@ -510,9 +521,12 @@ class FakeClipboard:
     def __init__(self, formats):
         self.formats, self.sequence, self.owner, self.is_open = dict(formats), 7, 100, False
         self.failing = ()  # 있다고는 나오지만 가져오지 못하는 형식
+        self.refusing = ()  # 넣지 못하는 형식
+        self.opening = lambda: None  # 클립보드를 열기 직전에 일어나는 일
 
     def OpenClipboard(self, hwnd):
-        self.is_open = True
+        self.opening()
+        self.is_open, self.opener = True, hwnd
 
     def CloseClipboard(self):
         self.is_open = False
@@ -526,10 +540,18 @@ class FakeClipboard:
         return self.formats[fmt]
 
     def SetClipboardData(self, fmt, data):
+        if fmt in self.refusing:
+            raise app.pywintypes.error(0, "SetClipboardData", "")
         self.formats[fmt] = data
+        self.sequence += 1
 
     def EmptyClipboard(self):
         self.formats.clear()
+        self.sequence += 1
+        self.owner = self.opener
+
+    def user_copies(self, formats):
+        self.formats, self.owner = dict(formats), 100
         self.sequence += 1
 
     def EnumClipboardFormats(self, fmt):
@@ -540,6 +562,8 @@ class FakeClipboard:
         return self.sequence
 
     def GetClipboardOwner(self):
+        if self.owner is None:  # pywin32는 주인이 없으면 예외를 낸다
+            raise app.pywintypes.error(0, "GetClipboardOwner", "")
         return self.owner
 
 
@@ -553,15 +577,15 @@ class ClipboardTest(unittest.TestCase):
     DIB, DIBV5, FILES = app.win32con.CF_DIB, app.win32con.CF_DIBV5, app.win32con.CF_HDROP
 
     def setUp(self):
-        self.during = lambda: None
+        self.during, self.mask = lambda: None, None
 
         def predict(session, img):
             self.seen = img.copy()
             self.during()
-            return Image.new("L", img.size, 200)
+            return self.mask or Image.new("L", img.size, 200)
         for patch in (mock.patch.dict(app.config, language="en"), mock.patch.object(app, "log", lambda m: None),
                       mock.patch.object(app, "get_session", lambda progress: None),
-                      mock.patch.object(app, "predict_mask", predict)):
+                      mock.patch.object(app, "predict_mask", predict), mock.patch.object(app, "_original", None)):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -591,6 +615,232 @@ class ClipboardTest(unittest.TestCase):
         self.run_on({app.PNG_FORMAT: png(img)})
         self.assertIsNotNone(self.seen)
 
+    def cut(self, mask, trim=True):
+        """predict_mask가 이 마스크를 낼 때의 결과 그림."""
+        self.mask = mask
+        img = Image.effect_noise(mask.size, 90).convert("RGB")
+        with mock.patch.dict(app.config, {"trim": True} if trim else {}):
+            self.assertTrue(self.run_on({app.PNG_FORMAT: png(img)})[0])
+        out = self.result()
+        self.assertEqual(self.clipboard.formats[self.DIBV5], app.dibv5_bytes(out))
+        img.putalpha(mask)
+        return img, out
+
+    def test_empty_space_is_cut_only_when_chosen(self):
+        mask = Image.new("L", (90, 60))
+        mask.paste(255, (30, 20, 50, 45))
+        mask.putpixel((2, 3), 4)  # 눈에 안 보이는 얼룩
+        whole, out = self.cut(mask, trim=False)
+        self.assertEqual((out.size, out.tobytes()), (whole.size, whole.tobytes()))
+        whole, out = self.cut(mask)
+        self.assertEqual(out.tobytes(), whole.crop((30, 20, 50, 45)).tobytes())
+        for level in (0, 4):  # 남길 것이 하나도 없으면 자르지 않는다
+            whole, out = self.cut(Image.new("L", (9, 6), level))
+            self.assertEqual((out.size, out.tobytes()), (whole.size, whole.tobytes()))
+
+    def test_cutting_keeps_thin_hair_and_soft_shadows(self):
+        y, x = np.mgrid[:200, :300]
+        shadow = 90 * np.exp(-(((x - 150) / 45) ** 2 + ((y - 150) / 12) ** 2))
+        body = 255.0 * ((abs(x - 150) < 30) & (abs(y - 100) < 45))
+        hair = np.zeros((200, 300))
+        hair[20:60, 150] = np.linspace(12, 200, 40)  # 끝으로 갈수록 옅어지는 한 픽셀 굵기
+        mask = np.maximum(np.maximum(shadow, body), hair).round().astype("uint8")
+        whole, out = self.cut(Image.fromarray(mask))
+        self.assertLess(out.width * out.height, whole.width * whole.height)
+        kept = Image.new("RGBA", whole.size)
+        columns, rows = np.nonzero(mask.max(0) >= 5)[0], np.nonzero(mask.max(1) >= 5)[0]
+        kept.paste(out, (columns[0], rows[0]))
+        self.assertEqual(rows[0], 20)  # 머리카락 끝이 남았다
+        for back in (0, 255):  # 검은 바탕과 흰 바탕 어디에 놓아도 차이가 2%를 넘지 않는다
+            a, b = (np.asarray(Image.alpha_composite(Image.new("RGBA", whole.size, (back,) * 3 + (255,)), image)).astype(int)
+                    for image in (whole, kept))
+            self.assertLessEqual(abs(a - b).max(), 5)
+
+    def tray(self):
+        """가짜 클립보드를 쓰는 트레이. menu()는 "원본 다시 복사"가 눌리는지, balloons는 뜬 알림이다."""
+        tray, self.balloons = app.Tray.__new__(app.Tray), []
+        tray.hwnd, tray.set_tip = 0, lambda tip, balloon=None, **options: self.balloons.append(balloon) or True
+        for patch in (mock.patch.object(app, "wcb", self.clipboard), mock.patch.object(app, "schedule_unload")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return tray
+
+    def menu(self, tray):
+        names = ("CreatePopupMenu", "GetCursorPos", "SetForegroundWindow", "TrackPopupMenu", "PostMessage", "DestroyMenu")
+        with mock.patch.multiple(app.win32gui, **{name: mock.MagicMock() for name in names}, AppendMenu=mock.DEFAULT) as gui:
+            tray.on_tray(0, 0, 0, app.win32con.WM_RBUTTONUP)
+        flag, = (call[0][1] for call in gui["AppendMenu"].call_args_list if call[0][2] == app.ID_ORIGINAL)
+        return not flag & app.win32con.MF_GRAYED
+
+    def test_original_can_be_copied_again(self):
+        picture = png(Image.new("RGB", (6, 4), (1, 2, 3)))
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "a.png")
+            with open(path, "wb") as f:
+                f.write(picture)
+            files, shell = {self.FILES: app.dropfiles_bytes((path,))}, {0xC123: b"Shell IDList Array"}
+            for formats, back, text, dropped in (
+                    ({app.PNG_FORMAT: picture}, {app.PNG_FORMAT: picture}, "original_done", False),
+                    ({app.PNG_FORMAT: picture, 13: b"text"}, {app.PNG_FORMAT: picture}, "original_done", True),
+                    ({app.PNG_FORMAT: picture, **shell}, {app.PNG_FORMAT: picture}, "original_done", True),
+                    ({self.FILES: (path,), **shell}, files, "original_files", False),  # 탐색기에서 복사한 파일
+                    ({self.FILES: (path,), 13: b"text"}, files, "original_files", True)):
+                with self.subTest(list(formats)):
+                    self.assertTrue(self.run_on(formats)[0])
+                    tray = self.tray()
+                    self.assertTrue(self.menu(tray))
+                    with app._busy, mock.patch.object(app, "_job", "busy_run"):  # 누끼를 따는 동안
+                        self.assertFalse(self.menu(tray))
+                        tray.restore_original()
+                        self.assertEqual(self.balloons.pop(), app.tr("busy_run"))
+                        self.assertNotEqual(self.clipboard.formats, back)
+                    tray.on_command(0, 0, app.ID_ORIGINAL, 0)
+                    self.assertEqual(self.clipboard.formats, back)
+                    self.assertEqual(self.balloons, [app.tr(text) + app.tr("clip_other_formats") * dropped])
+                    self.assertFalse(self.menu(tray))
+                    if self.FILES in back:
+                        self.clipboard.formats[self.FILES] = (path,)  # Windows는 바이트를 파일 목록으로 돌려준다
+                    self.seen = None
+                    self.assertTrue(app.process_clipboard(0)[0])  # 되돌린 원본으로 다시 누끼를 딴다
+                    self.assertEqual((self.seen.size, self.seen.getpixel((0, 0))), ((6, 4), (1, 2, 3)))
+
+    def test_original_is_dropped_when_something_else_is_copied(self):
+        formats = {app.PNG_FORMAT: png(Image.new("RGB", (4, 4)))}
+        self.run_on(formats)
+        tray = self.tray()
+        tray.on_clipboard(0, 0, 0, 0)  # 우리가 결과를 넣은 알림
+        self.assertIsNotNone(app._original)
+        self.clipboard.user_copies({13: b"new"})
+        tray.on_clipboard(0, 0, 0, 0)
+        self.assertIsNone(app._original)
+        self.assertFalse(self.menu(tray))
+        tray.restore_original()  # 메뉴를 연 사이에 복사했다
+        self.assertEqual((self.clipboard.formats, self.balloons), ({13: b"new"}, [app.tr("original_changed")]))
+
+        close = FakeClipboard.CloseClipboard
+
+        def copied_right_after(clipboard):  # 결과를 넣고 번호를 읽기 전에 새로 복사했다
+            close(clipboard)
+            if clipboard.owner == 0:
+                clipboard.user_copies({13: b"new"})
+        with mock.patch.object(FakeClipboard, "CloseClipboard", copied_right_after):
+            self.run_on(formats)
+        self.assertIsNone(app._original)
+
+        def emptied_right_after(clipboard):  # 그 틈에 다른 앱이 주인 없이 비웠다
+            close(clipboard)
+            if clipboard.owner == 0:
+                clipboard.user_copies({})
+                clipboard.owner = None
+        with mock.patch.object(FakeClipboard, "CloseClipboard", emptied_right_after):
+            ok, text = self.run_on(formats)
+        self.assertEqual((ok, text[:18], app._original), (True, app.tr("done", seconds=0)[:18], None))
+
+    def test_new_copy_just_before_restoring_is_kept(self):
+        self.run_on({app.PNG_FORMAT: png(Image.new("RGB", (4, 4)))})
+        tray = self.tray()
+        self.clipboard.opening = lambda: self.clipboard.user_copies({13: b"new"})
+        tray.restore_original()
+        self.assertEqual((self.clipboard.formats, self.balloons), ({13: b"new"}, [app.tr("original_changed")]))
+
+    def test_original_is_kept_only_after_a_result_and_until_it_is_back(self):
+        picture = {app.PNG_FORMAT: png(Image.new("RGB", (4, 4)))}
+        with mock.patch.object(FakeClipboard, "SetClipboardData", side_effect=app.pywintypes.error(0, "", "")):
+            self.assertFalse(self.run_on(picture)[0])
+        self.assertIsNone(app._original)
+        self.run_on(picture)
+        tray = self.tray()
+        with self.cannot_write(original=(app.PNG_FORMAT,)):
+            tray.restore_original()
+        tray.restore_original()
+        self.assertEqual(self.balloons, [app.tr("original_failed"), app.tr("original_done")])
+        self.assertEqual(self.clipboard.formats, picture)
+
+    def cannot_write(self, original=(), result=()):
+        """되돌릴 때 원본의 이 형식들과, 다시 넣는 결과의 이 형식들을 넣지 못한다."""
+        real, put = app.put_back, []
+
+        def put_back(saved):
+            self.clipboard.refusing = result if put else original
+            put.append(saved)
+            try:
+                return real(saved)
+            finally:
+                self.clipboard.refusing = ()
+        return mock.patch.object(app, "put_back", put_back)
+
+    def test_failed_restore_says_what_is_left(self):
+        image = Image.new("RGB", (4, 4), (1, 2, 3))
+        original = {app.PNG_FORMAT: png(image), self.DIB: app.dib_bytes_on_white(image.convert("RGBA"))}
+        both, every = tuple(original), (app.PNG_FORMAT, self.DIBV5, self.DIB)
+        for refused, lost, text, again in ((both, (), "original_failed", "skipped_result"),
+                                           (both, every[:1], "original_failed_partial", "skipped_result"),
+                                           (both, every, "original_lost", "no_image"),
+                                           (both[:1], (), "original_partial", None)):
+            with self.subTest(text):
+                self.run_on(original)
+                tray, result = self.tray(), dict(self.clipboard.formats)
+                with self.cannot_write(refused, lost):
+                    tray.restore_original()
+                left = {fmt: data for fmt, data in original.items() if fmt not in refused} or \
+                    {fmt: data for fmt, data in result.items() if fmt not in lost}
+                self.assertEqual((self.clipboard.formats, self.balloons), (left, [app.tr(text)]))
+                if again:
+                    self.assertEqual(app.process_clipboard(0)[1], app.tr(again))
+                self.assertTrue(self.menu(tray))
+                tray.restore_original()
+                self.assertEqual((self.clipboard.formats, self.balloons[1:]), (original, [app.tr("original_done")]))
+        self.run_on(original)
+        tray = self.tray()
+        with self.cannot_write(both[:1]):
+            tray.restore_original()
+        self.seen = None
+        self.assertTrue(app.process_clipboard(0)[0])
+        self.assertIsNotNone(self.seen)  # 원본의 일부라도 들어갔으면 결과가 아니므로 다시 딴다
+
+    def test_original_that_was_not_fully_kept_is_called_partial(self):
+        image = Image.new("RGB", (4, 4), (1, 2, 3))
+        original = {app.PNG_FORMAT: png(image), self.DIB: app.dib_bytes_on_white(image.convert("RGBA"))}
+        self.assertTrue(self.run_on(original, failing=(self.DIB,))[0])
+        self.clipboard.failing = ()
+        tray = self.tray()
+        tray.restore_original()
+        self.assertEqual(self.balloons, [app.tr("original_partial")])
+        self.assertEqual(self.clipboard.formats, {app.PNG_FORMAT: original[app.PNG_FORMAT]})
+        self.assertFalse(self.menu(tray))
+
+    def test_our_result_is_not_cut_again(self):
+        self.mask = Image.new("L", (100, 100))
+        self.mask.paste(255, (20, 20, 80, 80))
+        picture = {app.PNG_FORMAT: png(Image.new("RGB", (100, 100), (1, 2, 3)))}
+        for trim in ({}, {"trim": True}):
+            with self.subTest(trim), mock.patch.dict(app.config, trim):
+                self.run_on(picture)
+                self.assertEqual(self.result().size, (60, 60) if trim else (100, 100))
+                tray, before, self.seen = self.tray(), dict(self.clipboard.formats), None
+                self.assertEqual(app.process_clipboard(0), (True, app.tr("skipped_result")))
+                self.assertEqual((self.seen, self.clipboard.formats), (None, before))
+                tray.restore_original()
+                self.assertEqual(self.clipboard.formats, picture)  # 처음 그림이 그대로 돌아온다
+                self.assertTrue(app.process_clipboard(0)[0])
+                self.assertIsNotNone(self.seen)
+                self.seen = None
+                self.clipboard.user_copies(picture)  # 새로 복사한 그림도 딴다
+                app.process_clipboard(0)
+                self.assertIsNotNone(self.seen)
+
+    def test_done_notice_mentions_the_original_once(self):
+        picture = {app.PNG_FORMAT: png(Image.new("RGB", (4, 4)))}
+        self.clipboard = FakeClipboard({})
+        tray, saved = self.tray(), []
+        with mock.patch.object(app, "save_config", saved.append):
+            for expected in (False, True, False):  # 그림이 없을 때, 처음 마쳤을 때, 그다음
+                tray.run_job()
+                self.assertEqual(self.balloons[-1].endswith(app.tr("original_tip")), expected)
+                self.assertLess(len(self.balloons[-1]), 256)
+                self.clipboard.user_copies(picture)
+        self.assertEqual([cfg["original_tip"] for cfg in saved], [True])
+
     def test_closing_the_source_app_is_not_a_new_copy(self):
         def close_app():
             self.clipboard.owner = 0
@@ -600,8 +850,7 @@ class ClipboardTest(unittest.TestCase):
 
     def test_new_copy_is_kept(self):
         def copy_text():
-            self.clipboard.EmptyClipboard()
-            self.clipboard.formats[13] = b"new"
+            self.clipboard.user_copies({13: b"new"})
         self.during = copy_text
         self.assertEqual(self.run_on({app.PNG_FORMAT: png(Image.new("RGB", (4, 4)))}), (False, app.tr("clipboard_changed")))
         self.assertEqual(self.clipboard.formats, {13: b"new"})
@@ -739,6 +988,240 @@ class TrayTest(unittest.TestCase):
             app.main()
         self.assertEqual(box.call_args[0][1], app.tr("already_running"))
         tray.assert_not_called()
+
+
+class HotkeyTest(unittest.TestCase):
+    CTRL_SHIFT_N, CTRL_ALT_F2 = 6 << 8 | ord("N"), 3 << 8 | app.win32con.VK_F2
+
+    def setUp(self):
+        self.registered, self.taken, self.keys = {}, set(), set()
+
+        def register(hwnd, hotkey_id, mods, vk):
+            self.assertTrue(mods & 0x4000)  # 누르고 있어도 한 번
+            value = (mods & 0xFF) << 8 | vk
+            if value in self.taken or value in self.registered.values():
+                return 0
+            self.registered[hotkey_id] = value
+            return 1
+        self.windll = mock.MagicMock()
+        self.windll.user32.RegisterHotKey.side_effect = register
+        self.windll.user32.UnregisterHotKey.side_effect = lambda hwnd, hotkey_id: self.registered.pop(hotkey_id)
+        self.windll.user32.ToUnicode.return_value = 0
+        self.windll.user32.GetAsyncKeyState.return_value = 0
+        self.windll.user32.GetMessageTime.return_value = -100  # 메시지 시각은 넘치면 음수로도 나온다
+        self.windll.user32.GetDoubleClickTime.return_value = 500
+        self.save = mock.Mock()
+        for patch in (mock.patch.dict(app.config, {"language": "en", "model": "lite"}, clear=True),
+                      mock.patch.object(app, "log", lambda m: None), mock.patch.object(app, "windll", self.windll),
+                      mock.patch.object(app, "save_config", self.save),
+                      mock.patch.object(app.win32gui, "SetFocus"),
+                      mock.patch.object(app.win32api, "GetKeyState", lambda vk: -128 if vk in self.keys else 0)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.tray = app.Tray.__new__(app.Tray)
+        self.tray.hwnd = 1
+        self.window = window = app.SettingsWindow.__new__(app.SettingsWindow)
+        window.hwnd, window.choose, window.tray = 2, 3, self.tray
+        window.refresh, window.say, window.message = mock.Mock(), mock.Mock(), mock.Mock()
+
+    def press(self, *held, key, message=app.win32con.WM_KEYDOWN, repeated=0, after=1000):
+        self.keys = set(held)
+        return self.window.take_message(mock.Mock(message=message, wParam=key, lParam=repeated << 30, hWnd=2,
+                                                  time=after - 100 & 0xFFFFFFFF))
+
+    def wait(self):
+        self.window.on_command(2, 0, self.window.ID_HOTKEY, 0)
+        self.assertEqual(self.window.waiting, "hk_press")
+
+    def test_new_key_replaces_the_old_one_at_once(self):
+        ctrl, alt, shift = (key for _, key, _ in app.HOTKEY_MODS)
+        self.wait()
+        self.assertTrue(self.press(ctrl, shift, key=shift))  # 아직 마지막 키를 누르지 않았다
+        self.press(ctrl, shift, key=ord("N"))
+        self.assertIsNone(self.window.waiting)
+        self.assertEqual((list(self.registered.values()), app.config["hotkey"]), ([self.CTRL_SHIFT_N], self.CTRL_SHIFT_N))
+        self.wait()
+        self.press(ctrl, alt, key=app.win32con.VK_F2, message=app.win32con.WM_SYSKEYDOWN)
+        self.assertEqual((list(self.registered.values()), app.config["hotkey"]), ([self.CTRL_ALT_F2], self.CTRL_ALT_F2))
+        self.window.on_command(2, 0, self.window.ID_NO_HOTKEY, 0)
+        self.assertEqual((self.registered, self.tray.hotkey_on), ({}, False))
+        self.assertNotIn("hotkey", app.config)
+
+    def test_old_key_stays_when_the_new_one_cannot_be_used(self):
+        self.tray.set_hotkey(self.CTRL_SHIFT_N)
+        before = dict(self.registered)
+        self.taken.add(self.CTRL_ALT_F2)
+        self.wait()
+        self.press(app.win32con.VK_CONTROL, app.win32con.VK_MENU, key=app.win32con.VK_F2)
+        self.assertEqual(self.window.waiting, "hk_taken")  # 다른 키를 이어서 누를 수 있다
+        self.assertEqual((self.registered, app.config["hotkey"]), (before, self.CTRL_SHIFT_N))
+        self.save.side_effect = PermissionError("locked")
+        self.press(app.win32con.VK_CONTROL, app.win32con.VK_MENU, key=app.win32con.VK_F2 + 1)
+        self.window.message.assert_called_once()
+        self.assertEqual((self.registered, app.config["hotkey"], self.tray.hotkey_on), (before, self.CTRL_SHIFT_N, True))
+        self.window.on_command(2, 0, self.window.ID_NO_HOTKEY, 0)
+        self.assertEqual((self.registered, app.config["hotkey"], self.tray.hotkey_on), (before, self.CTRL_SHIFT_N, True))
+
+    def test_refused_keys(self):
+        con = app.win32con
+        ctrl, alt, shift = con.VK_CONTROL, con.VK_MENU, con.VK_SHIFT
+        self.wait()
+        for held, key, reason in (
+                ((), ord("N"), "hk_need"), ((), con.VK_F2, "hk_need"), ((), con.VK_TAB, "hk_need"),
+                ((shift,), ord("N"), "hk_typing"), ((shift,), ord("1"), "hk_typing"),
+                *(((ctrl,), ord(c), "hk_common") for c in "CVXZAS"),
+                ((alt,), con.VK_F4, "hk_common"), ((shift,), con.VK_F10, "hk_common"),
+                ((ctrl, con.VK_LWIN), ord("K"), "hk_win"), ((con.VK_RWIN,), ord("K"), "hk_win"),
+                ((alt,), con.VK_TAB, "hk_keys"), ((ctrl,), con.VK_LEFT, "hk_keys"), ((ctrl, shift), 0xBA, "hk_keys")):
+            with self.subTest(held=held, key=key):
+                self.assertTrue(self.press(*held, key=key))
+                self.assertEqual(self.window.waiting, reason)
+        self.windll.user32.ToUnicode.side_effect = lambda vk, scan, state, text, size, flags: setattr(text, "value", "€") or 1
+        self.press(ctrl, alt, key=ord("E"))  # AltGr+E로 글자를 쓰는 자판
+        self.assertEqual(self.window.waiting, "hk_typing")
+        self.assertEqual((self.registered, self.save.called), ({}, False))
+
+    def test_waiting_ends_without_a_change(self):
+        con = app.win32con
+        for name, end in (("esc", lambda: self.press(key=con.VK_ESCAPE)),
+                          ("click", lambda: self.press(key=0, message=con.WM_LBUTTONDOWN)),
+                          ("right click", lambda: self.press(key=0, message=con.WM_RBUTTONDOWN, after=50)),
+                          ("focus", lambda: self.window.on_killfocus(2, 0, 0, 0)),
+                          ("closed", lambda: self.window.on_destroy(2, 0, 0, 0))):
+            with self.subTest(name):
+                self.wait()
+                self.assertTrue(self.press(key=con.VK_RETURN, repeated=1))  # "정하기"를 누른 엔터가 되풀이된 것
+                self.assertFalse(self.press(key=0, message=con.WM_LBUTTONDOWN, after=50))  # "정하기"를 더블클릭했다
+                self.assertEqual(self.window.waiting, "hk_press")
+                end()
+                self.assertIsNone(self.window.waiting)
+                self.assertFalse(self.press(key=con.VK_TAB))  # 끝난 뒤의 Tab은 원래대로 이동한다
+        self.assertEqual((self.registered, self.save.called), ({}, False))
+
+    def test_key_does_the_same_as_a_double_click(self):
+        self.tray.run_job = mock.Mock()
+        with mock.patch.object(app.threading, "Thread", RunNow), mock.patch.object(app.SettingsWindow, "current", self.window):
+            self.tray.on_tray(1, 0, 0, app.win32con.WM_LBUTTONDBLCLK)
+            self.tray.on_hotkey(1, 0, 0, 0)
+            self.assertEqual(self.tray.run_job.call_count, 2)
+            self.wait()
+            self.tray.on_hotkey(1, 0, 0, 0)  # 고르는 중에 지금 단축키를 누르면 그대로 두고 끝낸다
+        self.assertEqual((self.tray.run_job.call_count, self.window.waiting), (2, None))
+
+    def test_key_held_since_it_was_chosen_does_nothing_until_released(self):
+        self.tray.run_job, held = mock.Mock(), self.windll.user32.GetAsyncKeyState
+        with mock.patch.object(app.threading, "Thread", RunNow), mock.patch.object(app.SettingsWindow, "current", None):
+            held.return_value = -0x8000
+            self.tray.set_hotkey(self.CTRL_SHIFT_N)
+            held.assert_called_with(ord("N"))
+            self.windll.user32.SetTimer.assert_called_once_with(1, self.tray.HELD_TIMER, 30, None)
+            held.reset_mock()
+            self.tray.on_timer(1, 0, self.tray.HELD_TIMER, 0)
+            held.assert_called_with(ord("N"))
+            self.tray.on_hotkey(1, 0, 0, 0)
+            self.tray.run_job.assert_not_called()
+            held.return_value = 0
+            self.tray.on_timer(1, 0, self.tray.HELD_TIMER, 0)
+            self.windll.user32.KillTimer.assert_called_once_with(1, self.tray.HELD_TIMER)
+            self.tray.on_hotkey(1, 0, 0, 0)
+            self.tray.set_hotkey(self.CTRL_ALT_F2)  # 이미 뗐으면 바로 듣는다
+            self.tray.on_hotkey(1, 0, 0, 0)
+            self.assertEqual(self.tray.run_job.call_count, 2)
+            held.return_value = -0x8000
+            self.save.side_effect = lambda *a: setattr(held, "return_value", 0)  # 저장하는 사이에 뗀다
+            self.tray.set_hotkey(self.CTRL_SHIFT_N)
+            self.tray.on_hotkey(1, 0, 0, 0)  # 그 전에 쌓인 되풀이
+        self.assertEqual(self.tray.run_job.call_count, 2)
+
+    def test_windows_messages_reach_the_tray(self):
+        names = ("RegisterClass", "RegisterWindowMessage", "LoadImage", "Shell_NotifyIcon")
+        with mock.patch.multiple(app.win32gui, **{name: mock.Mock(return_value=1) for name in names},
+                                 CreateWindow=mock.Mock(return_value=41), WNDCLASS=mock.Mock()), \
+                mock.patch.object(app.threading, "Thread", RunNow), mock.patch.object(app.SettingsWindow, "current", None):
+            tray = app.Tray()
+            handlers = app.win32gui.WNDCLASS.return_value.lpfnWndProc
+            self.windll.user32.AddClipboardFormatListener.assert_called_once_with(41)
+            tray.run_job = mock.Mock()
+            handlers[app.win32con.WM_HOTKEY](41, app.win32con.WM_HOTKEY, 1, 0)
+            tray.run_job.assert_called_once_with()
+            with mock.patch.object(app, "wcb", FakeClipboard({})), mock.patch.object(app, "_original", ([], 0, 1, True)):
+                handlers[app.WM_CLIPBOARDUPDATE](41, app.WM_CLIPBOARDUPDATE, 0, 0)
+                self.assertIsNone(app._original)
+
+    def test_settings_window_hears_that_it_lost_the_focus(self):
+        class Stop(Exception):
+            """창 클래스를 등록하는 데까지만 돌린다."""
+        with mock.patch.multiple(app.win32gui, WNDCLASS=mock.Mock(), LoadCursor=mock.Mock(),
+                                 RegisterClass=mock.Mock(side_effect=Stop)), self.assertRaises(Stop):
+            handlers = app.win32gui.WNDCLASS.return_value
+            app.SettingsWindow(self.tray)
+        self.wait()
+        with mock.patch.dict(app.SettingsWindow.windows, {2: self.window}):
+            handlers.lpfnWndProc[app.win32con.WM_KILLFOCUS](2, app.win32con.WM_KILLFOCUS, 0, 0)
+        self.assertIsNone(self.window.waiting)
+
+    def test_message_loop_gives_keys_to_the_waiting_window(self):
+        user32, con = self.windll.user32, app.win32con
+        keys = [con.VK_TAB, con.VK_ESCAPE, con.VK_TAB]  # 기다리는 동안의 Tab, 취소, 끝난 뒤의 Tab
+        waiting = []
+
+        def next_message(ref, *args):
+            waiting.append(self.window.waiting)
+            if not keys:
+                return 0
+            ref._obj.message, ref._obj.wParam = con.WM_KEYDOWN, keys.pop(0)
+            return 1
+        user32.GetMessageW.side_effect = next_message
+        self.window.on_focus_change = mock.Mock()
+        self.wait()
+        with mock.patch.object(app.win32event, "CreateMutex"), mock.patch.object(app, "Tray"), \
+                mock.patch.object(app.win32api, "GetLastError", return_value=0), mock.patch.object(app, "CONFIG", __file__), \
+                mock.patch.object(app, "repair_autostart"), mock.patch.object(app.threading, "Thread"), \
+                mock.patch.object(app.SettingsWindow, "current", self.window):
+            app.main()
+        self.assertEqual(waiting, ["hk_press", "hk_need", None, None])
+        user32.IsDialogMessageW.assert_called_once()
+
+    def test_strange_values_in_the_settings_file(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(app, "CONFIG", os.path.join(folder, "c.json")):
+            for value in ("N", -1, 0, True, 1.5, None, [1], ord("N"), 6 << 8, 6 << 8 | 0xFF, 8 << 8 | ord("N"), 10 ** 30,
+                          2 << 8 | ord("C"), self.CTRL_SHIFT_N):
+                with self.subTest(value), open(app.CONFIG, "w", encoding="utf-8") as f:
+                    json.dump({"model": "general", "hotkey": value}, f)
+                cfg = app.load_config()
+                self.assertEqual((cfg["model"], cfg.get("hotkey")), ("general", value if value == self.CTRL_SHIFT_N else None))
+            for value in (True, False, 1, "yes", None):
+                with self.subTest(trim=value), open(app.CONFIG, "w", encoding="utf-8") as f:
+                    json.dump({"trim": value}, f)
+                self.assertEqual("trim" in app.load_config(), value is True)
+
+    def test_crop_choice_is_saved(self):
+        self.window.trim = 4
+        for checked, value in ((1, True), (0, None)):
+            with mock.patch.object(app.win32gui, "SendMessage", return_value=checked):
+                self.window.on_command(2, 0, self.window.ID_TRIM, 0)
+            self.assertEqual((app.config.get("trim"), self.save.call_args[0][0].get("trim")), (value, value))
+
+    def test_start_and_exit(self):
+        balloons = []
+
+        def start():
+            balloons.clear()
+            names = ("RegisterClass", "RegisterWindowMessage", "CreateWindow", "LoadImage", "PostQuitMessage")
+            with mock.patch.multiple(app.win32gui, **{name: mock.Mock(return_value=1) for name in names}, WNDCLASS=mock.Mock(),
+                                     Shell_NotifyIcon=lambda message, data: balloons.extend(data[6:7])):
+                app.config["hotkey"] = self.CTRL_SHIFT_N
+                tray = app.Tray()
+                tray.on_taskbar(1, 0, 0, 0)  # 탐색기가 다시 시작돼도 알림은 한 번이다
+                on, registered = tray.hotkey_on, dict(self.registered)
+                tray.on_destroy(1, 0, 0, 0)
+            return on, registered
+        self.assertEqual(start(), (True, {1: self.CTRL_SHIFT_N}))
+        self.assertEqual((self.registered, balloons), ({}, []))
+        self.taken.add(self.CTRL_SHIFT_N)
+        self.assertEqual(start(), (False, {}))
+        self.assertEqual(balloons, [app.tr("hk_start", keys="Ctrl+Shift+N")])
+        self.assertEqual(app.config["hotkey"], self.CTRL_SHIFT_N)
 
 
 class AutostartTest(unittest.TestCase):
