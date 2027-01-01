@@ -916,6 +916,102 @@ class ClipboardTest(unittest.TestCase):
             self.assertEqual("icc_profile" in Image.open(io.BytesIO(png(out))).info, kept, mode)
 
 
+class CancelTest(ModelsTestCase):
+    """받는 중 취소: 임시 파일이 남지 않고, 오류가 아니라 취소로 끝나고, 다시 받을 수 있다."""
+
+    def setUp(self):
+        super().setUp()
+        os.remove(os.path.join(self.old, "lite"))
+        self.addCleanup(app._cancel.clear)
+        self.addCleanup(app._downloading.clear)
+
+    def cancelled_while_reading(self):
+        """첫 조각을 받는 순간 취소를 누른 서버."""
+        server = self.serve(b"lite-model")
+        opened = server.start()
+        self.addCleanup(server.stop)
+        read = opened.return_value.read
+
+        def reading(size):
+            app._cancel.set()
+            return read(size)
+        opened.return_value.read = reading
+        return server
+
+    def test_cancel_leaves_nothing_and_can_be_downloaded_again(self):
+        self.cancelled_while_reading()
+        with self.assertRaises(app.DownloadCancelled):
+            app.download_model("lite", lambda text: None)
+        self.assertEqual(self.files(self.old), {"general": b"general-model"})
+        self.assertEqual((app.model_status("lite"), app._download_error, app._downloading), (("missing", 0), {}, {}))
+        app._cancel.clear()
+        with self.serve(b"lite-model"):
+            app.download_model("lite", lambda text: None)
+        self.assertEqual(self.files(self.old)["lite"], b"lite-model")
+
+    def test_cancel_ends_as_cancelled_not_as_an_error(self):
+        tray = app.Tray.__new__(app.Tray)
+        tray.hwnd, tray.tip_lock = 0, threading.RLock()
+        tray.set_tip, tray.set_state = mock.Mock(), mock.Mock()
+        self.cancelled_while_reading()
+
+        def removal(hwnd, progress):
+            app.download_model("lite", progress)
+        app._cancel.set()  # 지난번에 누른 취소가 남아 있어도 새 일은 시작한다
+        with mock.patch.object(app, "process_clipboard", removal), mock.patch.object(app, "schedule_unload"):
+            tray.run_job()
+        self.assertEqual(tray.set_tip.call_args, mock.call(app.tr("tip"), balloon=app.tr("cancelled")))
+        tray.set_state.assert_called_with("idle")
+        tray.download_job("lite")
+        self.assertEqual(tray.set_tip.call_args, mock.call(app.tr("tip"), balloon=app.tr("cancelled")))
+        with mock.patch.dict(app.config, language="ko"):
+            self.assertIn("취소했습니다", app.tr("cancelled"))
+
+    def test_settings_name_the_other_download_and_cancel_it(self):
+        self.write(self.old, "lite", b"lite-model")
+        os.remove(os.path.join(self.old, "general"))
+        window = app.SettingsWindow.__new__(app.SettingsWindow)
+        window.radio, window.state = {"lite": 1, "general": 2}, {"lite": 3, "general": 4}
+        for hwnd, name in enumerate(("status", "get", "progress", "lowmem", "advanced", "folder", "reset", "change",
+                                     "auto", "lang", "how2", "hotkey", "choose", "wait", "trim"), 5):
+            setattr(window, name, hwnd)
+        window.hwnd, window.tray = 99, mock.Mock(hotkey_on=False)
+        window.colors, window.layout_key, window.place = {}, None, mock.Mock()
+        texts, enabled, clock = {}, {}, [1000]
+        windll = mock.MagicMock()
+        windll.user32.GetMessageTime.side_effect = lambda: clock[0]
+        windll.user32.GetDoubleClickTime.return_value = 500
+        with mock.patch.object(app, "win32gui") as gui, mock.patch.object(app, "autostart_enabled", return_value=False), \
+                mock.patch.object(app, "total_memory_gb", return_value=64), mock.patch.object(app, "windll", windll), \
+                mock.patch.object(app.threading, "Thread"):
+            gui.GetWindowText.side_effect = lambda hwnd: texts.get(hwnd, "")
+            gui.SetWindowText.side_effect = texts.__setitem__
+            gui.EnableWindow.side_effect = enabled.__setitem__
+            app._downloading["general"] = 41
+            window.refresh()
+            for part in ("High quality", "41%", "Standard is downloaded"):
+                self.assertIn(part, texts[window.status])
+            self.assertEqual((texts[window.get], enabled[window.get]), ("Cancel", True))
+            hidden, progress_on = window.place.call_args[0]
+            self.assertEqual(("action" in hidden, progress_on), (False, True))
+            window.on_command(99, 0, window.ID_GET, 0)
+            self.assertTrue(app._cancel.is_set())
+            self.assertEqual((texts[window.get], enabled[window.get]), ("Cancelling…", False))
+            app._downloading.clear()
+            app._cancel.clear()
+            with mock.patch.dict(app.config, model="general"):
+                window.refresh()
+                window.on_command(99, 0, window.ID_GET, 0)  # 지금 받기
+                self.assertEqual(texts[window.get], "Cancel")
+                clock[0] += 100
+                window.on_command(99, 0, window.ID_GET, 0)  # 더블클릭의 두 번째 누름
+                self.assertFalse(app._cancel.is_set())
+                clock[0] += 1000
+                window.on_command(99, 0, window.ID_GET, 0)
+                self.assertTrue(app._cancel.is_set())
+        app._busy.release()  # 가짜 스레드라 받기가 잠근 것을 여기서 푼다
+
+
 class FakeTimer:
     """threading.Timer 대신 쓴다. fire()를 부를 때까지 아무것도 하지 않는다."""
     made = []

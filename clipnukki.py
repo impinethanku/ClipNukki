@@ -170,7 +170,10 @@ EN = {
     "s_fail_other": "Could not download the {model} model: {error}",
     "b_get": "Download now ({size})",
     "b_retry": "Try again",
-    "b_busy": "Downloading...",
+    "b_cancel": "Cancel",
+    "b_cancelling": "Cancelling…",
+    "cancelled": "The model download was cancelled.",
+    "s_have_other": "{model} is downloaded. It works once this download ends or is cancelled.",
     "adv_show": "Show advanced settings",
     "adv_hide": "Hide advanced settings",
     "st_have": "Downloaded",
@@ -307,7 +310,10 @@ KO = {
     "s_fail_other": "{model} 모델을 받지 못했습니다: {error}",
     "b_get": "지금 받기 ({size})",
     "b_retry": "다시 받기",
-    "b_busy": "받는 중...",
+    "b_cancel": "취소",
+    "b_cancelling": "취소하는 중…",
+    "cancelled": "모델 내려받기를 취소했습니다.",
+    "s_have_other": "{model} 모델은 받아 두었습니다. 받기가 끝나거나 취소하면 누끼를 딸 수 있습니다.",
     "adv_show": "고급 설정 보기",
     "adv_hide": "고급 설정 숨기기",
     "st_have": "받음",
@@ -367,6 +373,7 @@ _unload_timer = None
 _download_lock = threading.Lock()
 _downloading = {}
 _download_error = {}  # key -> (kind, detail), 마지막 내려받기가 실패했을 때만
+_cancel = threading.Event()  # 지금 받는 것을 그만두라는 표시. 받기가 들어 있는 일을 새로 시작할 때 지운다
 _moving = threading.Event()
 _config_lock = threading.Lock()
 
@@ -517,6 +524,15 @@ class DownloadError(RuntimeError):
     def __init__(self, message, kind):
         super().__init__(message)
         self.kind = kind
+
+
+class DownloadCancelled(Exception):
+    pass
+
+
+def stop_if_cancelled():
+    if _cancel.is_set():
+        raise DownloadCancelled
 
 
 def unread_error(key):
@@ -726,6 +742,9 @@ def download_model(key, progress):
             if free < m["bytes"] + DISK_MARGIN:
                 raise DownloadError(tr(disk_text("disk_full"), need=model_size(key)), "disk")
             return _download(key, m, dest, progress)
+        except DownloadCancelled:
+            log(f"download cancelled: {m['file']}")
+            raise
         except DownloadError as e:
             _download_error[key] = (e.kind, "")
             raise
@@ -742,6 +761,7 @@ def _download(key, m, dest, progress):
     size = model_size(key)
     progress(tr("download", model=tr(key), size=size))
     try:
+        stop_if_cancelled()
         try:
             with open_url(req) as r, tempfile.NamedTemporaryFile(
                 dir=os.path.dirname(dest), prefix=m["file"] + ".", suffix=".part", delete=False
@@ -751,7 +771,8 @@ def _download(key, m, dest, progress):
                     log(f"unexpected file on server: {r.length} bytes")
                     raise DownloadError(tr("s_fail_bad", model=tr("name_" + key)), "bad")
                 done, last = 0, 0
-                for chunk in iter(lambda: r.read(1 << 20), b""):
+                for chunk in iter(lambda: r.read(1 << 16), b""):  # 느린 연결에서도 취소를 곧 알아챈다
+                    stop_if_cancelled()
                     f.write(chunk)
                     done += len(chunk)
                     _downloading[key] = min(done * 100 // m["bytes"], 100)
@@ -764,14 +785,17 @@ def _download(key, m, dest, progress):
             raise DownloadError(tr("s_fail_server", model=tr("name_" + key)), "server") from e
         except OSError as e:
             log(f"download failed: {e!r}")
+            stop_if_cancelled()  # 멈춘 연결을 취소했는데 시간 초과가 먼저 온 경우
             if disk_error(e):
                 raise DownloadError(tr(disk_text("disk_full"), need=size), "disk") from e
             raise DownloadError(tr("download_failed"), "net") from e
+        stop_if_cancelled()
         if done != m["bytes"]:  # 연결이 끊겨 덜 받은 경우. 손상이 아니라 네트워크 문제로 안내한다
             log(f"download incomplete: {done} of {m['bytes']} bytes")
             raise DownloadError(tr("download_failed"), "net")
         if md5_of(tmp) != m["md5"]:
             raise DownloadError(tr("s_fail_bad", model=tr("name_" + key)), "bad")
+        stop_if_cancelled()  # 큰 파일은 해시를 재는 데 몇 초 걸린다
         if os.path.lexists(dest):  # 받는 사이에 생긴 파일도 덮지 않는다
             set_aside(dest)
         os.replace(tmp, dest)
@@ -1519,6 +1543,8 @@ class SettingsWindow:
     expanded = False
     waiting = None  # 새 단축키를 기다리는 동안 그 자리에 보일 문구 키
     wait_start = 0  # 기다리게 한 클릭의 메시지 시각
+    cancel_shown = False  # "지금 받기" 자리에 지금 "취소"가 있는지
+    get_time = None  # 그 단추로 받기를 시작한 클릭의 메시지 시각
     # 표 열: (x, 폭) 96 DPI 기준
     COLS = {"name": (28, 112), "speed": (148, 70), "quality": (222, 84), "download": (310, 78),
             "memory": (392, 80), "status": (476, 68)}
@@ -1719,7 +1745,7 @@ class SettingsWindow:
 
     def visible_rows(self, status):
         hidden = set()
-        if status == "have":
+        if status == "have" and not _downloading:
             hidden.add("action")
         if not self.lowmem_text():
             hidden.add("lowmem")
@@ -1922,17 +1948,25 @@ class SettingsWindow:
             self.set_text(self.state[k], tr("st_busy", percent=percent) if st == "busy" else tr("st_" + st))
         status, percent = states[key]
         text, tone = self.status_text(key, status, percent)
+        downloading = next(iter(list(_downloading)), None)
+        done = _downloading.get(downloading, 0)
+        if downloading not in (None, key):  # 고르지 않은 모델을 받는 중
+            text, tone = self.status_text(downloading, "busy", done)
+            for k, (st, _) in states.items():
+                if st == "have":
+                    text += "\n" + tr("s_have_other", model=tr("name_" + k))
         self.colors[self.status] = tone
         self.set_text(self.status, text)
-        busy_any = bool(_downloading)
-        if status == "busy":
-            self.set_text(self.get, tr("b_busy"))
+        self.cancel_shown = downloading is not None
+        if self.cancel_shown:
+            self.set_text(self.get, tr("b_cancelling" if _cancel.is_set() else "b_cancel"))
         elif status in ("failed", "unread", "damaged"):
             self.set_text(self.get, tr("b_retry"))
         else:
             self.set_text(self.get, tr("b_get", size=model_size(key)))
-        win32gui.EnableWindow(self.get, not busy_any and not _moving.is_set() and status != "have")
-        win32gui.SendMessage(self.progress, 0x0402, percent if status == "busy" else 0, 0)  # PBM_SETPOS
+        win32gui.EnableWindow(self.get, not _cancel.is_set() if self.cancel_shown else
+                              not _moving.is_set() and status != "have")
+        win32gui.SendMessage(self.progress, 0x0402, done, 0)  # PBM_SETPOS
         hotkey = config.get("hotkey")
         key_name = hotkey_text(hotkey) if hotkey else ""
         working = self.tray.hotkey_on
@@ -1955,10 +1989,10 @@ class SettingsWindow:
         win32gui.SendMessage(self.trim, win32con.BM_SETCHECK, int("trim" in config), 0)
         win32gui.SendMessage(self.lang, win32con.CB_SETCURSEL, list(LANGUAGE_IDS.values()).index(config["language"]), 0)
         hidden = self.visible_rows(status)
-        layout = (tuple(sorted(hidden)), status == "busy", win32gui.GetWindowText(self.lowmem), bool(hotkey))
+        layout = (tuple(sorted(hidden)), self.cancel_shown, win32gui.GetWindowText(self.lowmem), bool(hotkey))
         if layout != self.layout_key:
             self.layout_key = layout
-            self.place(hidden, status == "busy")
+            self.place(hidden, self.cancel_shown)
 
     def on_color(self, hwnd, msg, wparam, lparam):
         tone = self.colors.get(lparam)
@@ -1989,7 +2023,13 @@ class SettingsWindow:
             if self.saved(self.tray.set_model, "lite" if cid == self.ID_LITE else "general"):
                 self.say(tr("n_model"))
         elif cid == self.ID_GET:
-            self.start_download()
+            if not self.cancel_shown:
+                self.get_time = windll.user32.GetMessageTime()
+                self.start_download()
+            # "지금 받기"를 더블클릭하면 두 번째 누름이 "취소"에 들어온다. 그것은 취소로 보지 않는다.
+            elif _downloading and (self.get_time is None or windll.user32.GetMessageTime() - self.get_time & 0xFFFFFFFF
+                                   > windll.user32.GetDoubleClickTime()):
+                _cancel.set()
         elif cid == self.ID_ADVANCED:
             SettingsWindow.expanded = not SettingsWindow.expanded
         elif cid == self.ID_HOTKEY:
@@ -2114,6 +2154,7 @@ class SettingsWindow:
             self.message(busy_text())
             return
         _job = "set_busy_dl"
+        _cancel.clear()
         _downloading[key] = 0  # 스레드가 시작되기 전에도 화면이 바로 "받는 중"이 되게
 
         def work():
@@ -2361,6 +2402,7 @@ class Tray:
             self.set_tip(None, balloon=busy_text())
             return
         _job = "busy_run"
+        _cancel.clear()
         cancel_unload()
         told = False
 
@@ -2385,6 +2427,8 @@ class Tray:
                     update_config(original_tip=True)
                 except OSError as e:
                     log(f"could not save original_tip: {e!r}")  # 다음에 한 번 더 보일 뿐이다
+        except DownloadCancelled:
+            self.show_result("idle", balloon=tr("cancelled"))
         except DownloadError as e:
             log(traceback.format_exc())
             self.show_result("fail", balloon=str(e), error=True, settings=True)
@@ -2425,6 +2469,8 @@ class Tray:
         try:
             download_model(key, lambda s: self.set_tip(tr("title") + ": " + s))
             self.set_tip(tr("tip"), balloon=tr("set_dl_done", model=tr(key)))
+        except DownloadCancelled:
+            self.set_tip(tr("tip"), balloon=tr("cancelled"))
         except Exception as e:
             log(traceback.format_exc())
             self.set_tip(tr("tip"), balloon=str(e) if isinstance(e, RuntimeError) else tr("error", error=e), error=True,
