@@ -9,6 +9,7 @@ import ctypes
 import hashlib
 import io
 import shutil
+import socket
 import json
 import os
 import re
@@ -21,7 +22,7 @@ import traceback
 import urllib.error
 import urllib.request
 import winreg
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from ctypes import windll, wintypes
 
 import pywintypes
@@ -760,6 +761,7 @@ def _download(key, m, dest, progress):
                 dir=os.path.dirname(dest), prefix=m["file"] + ".", suffix=".part", delete=False
             ) as f:
                 tmp = f.name
+                _cancel.response = r  # 연결이 멈추면 read가 안 돌아와, 취소가 소켓을 닫는다
                 if r.length not in (None, m["bytes"]):  # 서버의 파일이 바뀌었다. 끝까지 받을 필요가 없다
                     log(f"unexpected file on server: {r.length} bytes")
                     raise DownloadError(tr("s_fail_bad", model=tr("name_" + key)), "bad")
@@ -1599,8 +1601,7 @@ class SettingsWindow:
     last_tone = "ok"
     expanded = False
     waiting = None  # 새 단축키를 기다리는 동안 그 자리에 보일 문구 키
-    clicked = None  # 마지막으로 누른 (줄, 메시지 시각)
-    pressed = None  # 아직 처리하지 않은 단추 누름(마우스)의 시각
+    clicked = None  # 마지막으로 일한 (줄, 메시지 시각)
     cancel_shown = False  # "지금 받기" 자리에 지금 "취소"가 있는지
 
     @classmethod
@@ -2133,7 +2134,7 @@ class SettingsWindow:
         return win32gui.MessageBox(self.hwnd, text, tr("set_title"), buttons)
 
     def again(self, row, when):
-        """그 줄의 단추를 방금 눌렀는지. 누르면 그 자리에 다른 단추가 나타나서, 더블클릭의 두 번째 누름은 버린다."""
+        """그 줄의 단추가 방금 일했는지. 일하면 그 자리에 다른 단추가 나타나서, 바로 이어진 누름은 버린다."""
         return bool(self.clicked) and self.clicked[0] == row and (
             when - self.clicked[1] & 0xFFFFFFFF <= windll.user32.GetDoubleClickTime())
 
@@ -2141,10 +2142,7 @@ class SettingsWindow:
         cid, code = win32api.LOWORD(wparam), win32api.HIWORD(wparam)
         row = {self.ID_HOTKEY: "hotkey", self.ID_NO_HOTKEY: "hotkey", self.ID_GET: "action"}.get(cid)
         if row:
-            when, self.pressed = windll.user32.GetMessageTime() if self.pressed is None else self.pressed, None
-            if self.again(row, when):
-                return 0
-            self.clicked = row, when
+            self.clicked = row, windll.user32.GetMessageTime()
         if cid in (self.ID_LITE, self.ID_GENERAL):
             if self.saved(self.tray.set_model, "lite" if cid == self.ID_LITE else "general"):
                 self.say(tr("n_model"))
@@ -2153,6 +2151,8 @@ class SettingsWindow:
                 self.start_download()
             elif _downloading:
                 _cancel.set()
+                with suppress(AttributeError, OSError):  # 연결하는 중이거나 이미 닫혔으면 닫을 것이 없다
+                    socket.close(_cancel.response.fp.raw._sock.detach())
         elif cid == self.ID_ADVANCED:
             SettingsWindow.expanded = not SettingsWindow.expanded
         elif cid == self.ID_HOTKEY:
@@ -2208,11 +2208,14 @@ class SettingsWindow:
         return 0
 
     def take_message(self, msg):
-        """단축키를 기다리는 동안 메시지 루프가 먼저 묻는다. True면 다 쓴 키라 Tab 이동이나 버튼으로 보내지 않는다."""
-        if msg.message == win32con.WM_KEYDOWN:
-            self.pressed = None  # 단추를 밖으로 끌어 떼면 알림이 안 와 누른 때가 남는다. 키로 누를 때는 쓰지 않는다.
-        elif msg.message in (win32con.WM_LBUTTONDOWN, win32con.WM_LBUTTONDBLCLK) and msg.hWnd in (self.choose, self.clear, self.get):
-            self.pressed = msg.time  # 더블클릭 시간은 누른 때끼리 잰다. 단추의 알림은 뗄 때 온다.
+        """메시지 루프가 먼저 묻는다. True면 다 쓴 누름이라 Tab 이동이나 버튼으로 보내지 않는다."""
+        key = msg.message == win32con.WM_KEYDOWN and msg.wParam in (win32con.VK_RETURN, win32con.VK_SPACE)
+        if key and msg.lParam & 1 << 30:  # 누르고 있어 되풀이된 것. 엔터는 올 때마다 단추를 눌러 막 시작한 받기를 취소한다.
+            return True
+        if key and not self.waiting or msg.message in (win32con.WM_LBUTTONDOWN, win32con.WM_LBUTTONDBLCLK):
+            row = {self.choose: "hotkey", self.clear: "hotkey", self.get: "action"}.get(msg.hWnd)
+            if row and self.again(row, msg.time):
+                return True
         if not self.waiting:
             return False
         if msg.message in (win32con.WM_LBUTTONDOWN, win32con.WM_RBUTTONDOWN, win32con.WM_MBUTTONDOWN,
