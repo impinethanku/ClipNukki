@@ -171,6 +171,7 @@ EN = {
     "b_cancelling": "Cancelling…",
     "cancelled": "The model download was cancelled.",
     "busy_download": "A model is downloading, so the background can't be removed yet. Try again when it finishes.",
+    "busy_download_next": "A model is downloading. The background will be removed when it finishes.",
     "adv_show": "Show advanced settings",
     "adv_hide": "Hide advanced settings",
     "st_have": "downloaded",
@@ -308,6 +309,7 @@ KO = {
     "b_cancelling": "취소하는 중…",
     "cancelled": "모델 내려받기를 취소했습니다.",
     "busy_download": "모델을 내려받는 중이라 아직 누끼를 딸 수 없습니다. 끝나면 다시 실행해 주세요.",
+    "busy_download_next": "모델을 내려받는 중입니다. 끝나면 누끼를 이어서 땁니다.",
     "adv_show": "고급 설정 보기",
     "adv_hide": "고급 설정 숨기기",
     "st_have": "내려받아 둠",
@@ -736,14 +738,11 @@ def download_model(key, progress):
             if free < m["bytes"] + DISK_MARGIN:
                 raise DownloadError(tr(disk_text("disk_full"), need=model_size(key)), "disk")
             return _download(key, m, dest, progress)
-        except DownloadCancelled:
-            log(f"download cancelled: {m['file']}")
-            raise
-        except DownloadError as e:
-            _download_error[key] = (e.kind, "")
-            raise
         except Exception as e:
-            _download_error[key] = ("other", str(e))
+            if isinstance(e, DownloadCancelled) or _cancel.is_set():  # 취소를 누른 뒤에는 어떤 오류로 끝나도 취소다
+                log(f"download cancelled: {m['file']} ({e!r})")
+                raise DownloadCancelled from e
+            _download_error[key] = (e.kind, "") if isinstance(e, DownloadError) else ("other", str(e))
             raise
         finally:
             _downloading.pop(key, None)
@@ -1603,9 +1602,8 @@ class SettingsWindow:
     last_tone = "ok"
     expanded = False
     waiting = None  # 새 단축키를 기다리는 동안 그 자리에 보일 문구 키
-    wait_start = 0  # 기다리게 한 클릭의 메시지 시각
+    clicked = None  # 마지막으로 누른 (줄, 메시지 시각)
     cancel_shown = False  # "지금 받기" 자리에 지금 "취소"가 있는지
-    get_time = None  # 그 단추로 받기를 시작한 클릭의 메시지 시각
 
     @classmethod
     def show(cls, tray):
@@ -2081,7 +2079,7 @@ class SettingsWindow:
         win32gui.SendMessage(self.lang, win32con.CB_SETCURSEL, list(LANGUAGE_IDS.values()).index(config["language"]), 0)
         hidden = self.visible_rows(status)
         layout = (tuple(sorted(hidden)), self.cancel_shown, win32gui.GetWindowText(self.lowmem), bool(hotkey),
-                  self.waiting, line, text)
+                  self.waiting, line, "".join(c for c in text if not c.isdigit()))  # 퍼센트만 바뀌면 다시 놓지 않는다
         if layout != self.layout_key:
             self.layout_key = layout
             self.place(hidden, self.cancel_shown)
@@ -2136,30 +2134,36 @@ class SettingsWindow:
     def message(self, text, buttons=win32con.MB_OK | win32con.MB_ICONINFORMATION):
         return win32gui.MessageBox(self.hwnd, text, tr("set_title"), buttons)
 
+    def again(self, row, when):
+        """그 줄의 단추를 방금 눌렀는지. 누르면 그 자리에 다른 단추가 나타나서, 더블클릭의 두 번째 누름은 버린다."""
+        return bool(self.clicked) and self.clicked[0] == row and (
+            when - self.clicked[1] & 0xFFFFFFFF <= windll.user32.GetDoubleClickTime())
+
     def on_command(self, hwnd, msg, wparam, lparam):
         cid, code = win32api.LOWORD(wparam), win32api.HIWORD(wparam)
+        row = {self.ID_HOTKEY: "hotkey", self.ID_NO_HOTKEY: "hotkey", self.ID_GET: "action"}.get(cid)
+        if row:
+            when = windll.user32.GetMessageTime()
+            if self.again(row, when):
+                return 0
+            self.clicked = row, when
         if cid in (self.ID_LITE, self.ID_GENERAL):
             if self.saved(self.tray.set_model, "lite" if cid == self.ID_LITE else "general"):
                 self.say(tr("n_model"))
         elif cid == self.ID_GET:
             if not self.cancel_shown:
-                self.get_time = windll.user32.GetMessageTime()
                 self.start_download()
-            # "지금 받기"를 더블클릭하면 두 번째 누름이 "취소"에 들어온다. 그것은 취소로 보지 않는다.
-            elif _downloading and (self.get_time is None or windll.user32.GetMessageTime() - self.get_time & 0xFFFFFFFF
-                                   > windll.user32.GetDoubleClickTime()):
+            elif _downloading:
                 _cancel.set()
         elif cid == self.ID_ADVANCED:
             SettingsWindow.expanded = not SettingsWindow.expanded
         elif cid == self.ID_HOTKEY:
-            if not self.waiting:
+            if self.waiting:
+                self.stop_waiting()
+            else:
                 # 창이 직접 초점을 받는다. 창이 초점을 잃으면 on_killfocus가 취소한다.
                 win32gui.SetFocus(self.hwnd)
                 self.waiting = "hk_press"
-                self.wait_start = windll.user32.GetMessageTime()
-            # "정하기"를 더블클릭하면 두 번째 누름이 "취소"에 들어온다. 그것은 취소로 보지 않는다.
-            elif windll.user32.GetMessageTime() - self.wait_start & 0xFFFFFFFF > windll.user32.GetDoubleClickTime():
-                self.stop_waiting()
         elif cid == self.ID_NO_HOTKEY:
             if self.saved(self.tray.set_hotkey, None):
                 self.say(tr("n_language"))
@@ -2176,7 +2180,7 @@ class SettingsWindow:
                 os.startfile(folder)
             except OSError as e:
                 log(traceback.format_exc())
-                self.tray.set_tip(tr("tip"), balloon=tr("error", error=short_error(e)), error=True)
+                self.tray.set_tip(idle_tip(), balloon=tr("error", error=short_error(e)), error=True)
         elif cid == self.ID_AUTO:
             on = bool(win32gui.SendMessage(self.auto, win32con.BM_GETCHECK, 0, 0))
             try:
@@ -2212,7 +2216,8 @@ class SettingsWindow:
         if msg.message in (win32con.WM_LBUTTONDOWN, win32con.WM_RBUTTONDOWN, win32con.WM_MBUTTONDOWN,
                            win32con.WM_NCLBUTTONDOWN, win32con.WM_NCRBUTTONDOWN):
             # "취소" 단추를 왼쪽으로 누른 것은 on_command가 맡는다. 여기서 끝내면 그 클릭이 다시 기다리게 한다.
-            if msg.message != win32con.WM_LBUTTONDOWN or msg.hWnd != self.choose:
+            # 단추를 막 누른 뒤의 왼쪽 누름은 더블클릭의 두 번째라 끝내지 않는다.
+            if msg.message != win32con.WM_LBUTTONDOWN or msg.hWnd != self.choose and not self.again("hotkey", msg.time):
                 self.stop_waiting()
             return False
         if not win32con.WM_KEYFIRST <= msg.message <= win32con.WM_KEYLAST:
@@ -2535,7 +2540,9 @@ class Tray:
         """누끼를 딴다. _busy는 여기서 바로 잡는다. 스레드 안에서 잡으면 그 전에 "원본 다시 복사"가 끼어들 수 있다."""
         global _job
         if not _busy.acquire(blocking=False):
-            self.set_tip(None, balloon=tr("busy_download") if _downloading else busy_text())
+            # 누끼를 따려고 받는 중이면 끝나고 저절로 이어진다. 설정 창에서 시작한 받기는 다시 실행해야 한다.
+            waiting = "busy_download_next" if _job == "busy_run" else "busy_download"
+            self.set_tip(None, balloon=tr(waiting) if _downloading else busy_text())
             return
         _job = "busy_run"
         _cancel.clear()

@@ -958,6 +958,19 @@ class CancelTest(ModelsTestCase):
             app.download_model("lite", lambda text: None)
         self.assertEqual(self.files(self.old)["lite"], b"lite-model")
 
+    def test_any_error_after_cancel_still_ends_as_cancelled(self):
+        def busy_server(request):
+            app._cancel.set()
+            raise app.urllib.error.HTTPError("u", 503, "busy", None, None)
+        with mock.patch.object(app, "open_url", busy_server), self.assertRaises(app.DownloadCancelled):
+            app.download_model("lite", lambda text: None)
+        app._cancel.clear()
+        self.cancelled_while_reading()
+        with mock.patch.object(app.os, "remove", side_effect=PermissionError("held")), \
+                self.assertRaises(app.DownloadCancelled):
+            app.download_model("lite", lambda text: None)
+        self.assertEqual(app._download_error, {})
+
     def test_cancel_ends_as_cancelled_not_as_an_error(self):
         tray = app.Tray.__new__(app.Tray)
         tray.hwnd, tray.tip_lock = 0, threading.RLock()
@@ -1010,6 +1023,7 @@ class CancelTest(ModelsTestCase):
             app._cancel.clear()
             with mock.patch.dict(app.config, model="general"):
                 window.refresh()
+                clock[0] += 1000
                 window.on_command(99, 0, window.ID_GET, 0)  # 지금 내려받기
                 self.assertEqual(texts[window.get], "Cancel")
                 clock[0] += 100
@@ -1018,6 +1032,23 @@ class CancelTest(ModelsTestCase):
                 clock[0] += 1000
                 window.on_command(99, 0, window.ID_GET, 0)
                 self.assertTrue(app._cancel.is_set())
+                # 퍼센트만 바뀌면 글과 막대만 바꾼다
+                window.place.reset_mock()
+                app._downloading["lite"] = 7
+                window.refresh()
+                window.place.reset_mock()
+                app._downloading["lite"] = 8
+                window.refresh()
+                window.place.assert_not_called()
+                # "취소"를 더블클릭했는데 그사이 다 멈춰 "지금 내려받기"로 돌아와도 다시 받지 않는다
+                clock[0] += 1000
+                window.on_command(99, 0, window.ID_GET, 0)
+                app._downloading.clear()
+                window.refresh()
+                window.start_download = mock.Mock()
+                clock[0] += 100
+                window.on_command(99, 0, window.ID_GET, 0)
+                window.start_download.assert_not_called()
         app._busy.release()  # 가짜 스레드라 받기가 잠근 것을 여기서 푼다
 
 
@@ -1173,7 +1204,8 @@ class DownloadRowTest(unittest.TestCase):
         tray = app.Tray.__new__(app.Tray)
         tray.set_tip = mock.Mock()
         for language, word in (("ko", "누끼를 딸 수 없습니다"), ("en", "can't be removed yet")):
-            with mock.patch.dict(app.config, language=language), app._busy, mock.patch.dict(app._downloading, general=41):
+            with mock.patch.dict(app.config, language=language), app._busy, mock.patch.dict(app._downloading, general=41), \
+                    mock.patch.object(app, "_job", "set_busy_dl"):
                 tray.run_job()
                 self.assertIn(word, tray.set_tip.call_args[1]["balloon"])
 
@@ -1375,11 +1407,16 @@ class TrayTest(unittest.TestCase):
             for command in (app.ID_GENERAL, 1007, 1008):
                 self.tray.on_command(1, 0, command, 0)
                 seen.append(self.shown[-1][1])
+            window = app.SettingsWindow.__new__(app.SettingsWindow)  # 설정 창의 "폴더 열기"가 실패해도
+            window.tray, window.refresh = self.tray, mock.Mock()
+            with mock.patch.object(app.os, "makedirs", side_effect=OSError("no")):
+                window.on_command(1, 0, app.SettingsWindow.ID_OPEN, 0)
+            seen.append(self.shown[-1][1])
             return True, "finished"
         with mock.patch.object(app, "process_clipboard", job), mock.patch.object(app, "save_config"), \
                 mock.patch.object(app, "load_icon", return_value=0), mock.patch.object(app.threading, "Timer"):
             self.tray.run_job()
-        self.assertTrue(seen == ["ClipNukki: step"] * 4, seen)  # 이 class의 self.fail은 다른 뜻이라 assertEqual을 쓰지 않는다
+        self.assertTrue(seen == ["ClipNukki: step"] * 5, seen)  # 이 class의 self.fail은 다른 뜻이라 assertEqual을 쓰지 않는다
         self.assertEqual(self.shown[-1][1:], (app.tr("tip"), "finished"))
 
     def test_double_click_while_busy_says_what_is_running(self):
@@ -1395,7 +1432,7 @@ class TrayTest(unittest.TestCase):
                 self.assertIn("214 MiB", self.shown[-1][2])
                 progress("step")
                 self.assertIsNone(self.shown[-1][2])
-                second_click("busy_download")
+                second_click("busy_download_next")
             window = app.SettingsWindow.__new__(app.SettingsWindow)
             window.message = mock.Mock()
             window.start_download()
@@ -1465,6 +1502,7 @@ class HotkeyTest(unittest.TestCase):
                                                   time=after - 100 & 0xFFFFFFFF))
 
     def wait(self):
+        self.window.clicked = None  # 앞에서 누른 지 한참 지났다
         self.window.on_command(2, 0, self.window.ID_HOTKEY, 0)
         self.assertEqual(self.window.waiting, "hk_press")
 
@@ -1478,6 +1516,7 @@ class HotkeyTest(unittest.TestCase):
         self.wait()
         self.press(ctrl, alt, key=app.win32con.VK_F2, message=app.win32con.WM_SYSKEYDOWN)
         self.assertEqual((list(self.registered.values()), app.config["hotkey"]), ([self.CTRL_ALT_F2], self.CTRL_ALT_F2))
+        self.windll.user32.GetMessageTime.return_value = 2000  # 한참 뒤에 "지우기"
         self.window.on_command(2, 0, self.window.ID_NO_HOTKEY, 0)
         self.assertEqual((self.registered, self.tray.hotkey_on), ({}, False))
         self.assertNotIn("hotkey", app.config)
@@ -1555,6 +1594,22 @@ class HotkeyTest(unittest.TestCase):
         self.windll.user32.GetMessageTime.return_value = 900
         self.window.on_command(2, 0, self.window.ID_HOTKEY, 0)
         self.windll.user32.GetMessageTime.return_value = -100
+
+    def test_double_click_on_cancel_or_change_is_one_click(self):
+        """누른 단추 자리에 바로 다른 단추가 나타난다. 두 번째 누름이 "지우기"가 되거나 기다리기를 끝내면 안 된다."""
+        clock = self.windll.user32.GetMessageTime
+        app.config["hotkey"] = self.CTRL_SHIFT_N
+        self.wait()  # "바꾸기"
+        self.press(key=0, message=app.win32con.WM_LBUTTONDOWN, after=50, on=7)  # 단추가 떠난 자리
+        self.assertEqual(self.window.waiting, "hk_press")
+        clock.return_value = 900
+        self.window.on_command(2, 0, self.window.ID_HOTKEY, 0)  # "취소"
+        clock.return_value = 950
+        self.window.on_command(2, 0, self.window.ID_NO_HOTKEY, 0)  # 그 자리의 "지우기"
+        self.assertEqual(app.config["hotkey"], self.CTRL_SHIFT_N)
+        clock.return_value = 2000
+        self.window.on_command(2, 0, self.window.ID_NO_HOTKEY, 0)
+        self.assertNotIn("hotkey", app.config)
 
     def test_key_does_the_same_as_a_double_click(self):
         self.tray.run_job = mock.Mock()
