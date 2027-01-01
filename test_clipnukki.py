@@ -1152,7 +1152,7 @@ class SettingsLayoutTest(unittest.TestCase):
             self.assertGreater(bar[2] - bar[0], (get[2] - get[0]) * 3)
             self.assertTrue(bar[2] < get[0] and bar[1] >= status[1] + app.scale(18))
 
-    def test_cancel_takes_the_place_of_the_button_that_was_pressed(self):
+    def test_cancel_sits_at_the_right_end_for_set_and_change(self):
         for hotkey, label in ((None, "Set"), (6 << 8 | ord("N"), "Change")):
             with self.subTest(label), mock.patch.dict(app.config, {"hotkey": hotkey} if hotkey else {}):
                 window = self.open()
@@ -1164,7 +1164,8 @@ class SettingsLayoutTest(unittest.TestCase):
                 window.refresh()
                 self.assertEqual((app.win32gui.GetWindowText(window.choose), self.visible(window.choose),
                                   self.visible(window.clear)), ("Cancel", True, False))
-                self.assertEqual(self.rect(window.choose), before)
+                self.assertEqual(self.rect(window.choose)[1::2], before[1::2])
+                self.assertEqual(self.rect(window.choose)[2], right)
 
 
 class DownloadRowTest(unittest.TestCase):

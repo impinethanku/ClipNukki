@@ -67,7 +67,7 @@ Left: Standard (Lite model). Right: High quality (General model). Same photo.
 
 Time and memory were measured on 2026-11-27 on one PC (AMD Ryzen 9 9900X3D, 64 GB of RAM) on the CPU with four photos. Peak memory was checked again on 2026-12-06 with a 1920x1080 image: 5.9 GB and 6.7 GB. Your numbers will differ. In a clean Windows 11 Sandbox with 8 GB of RAM, the first run (download plus one image) took 17.5 s and peaked at 5.3 GB. On PCs with 8 GB of RAM or less, close other apps first.
 
-The demo's 6.6 s is one real run of this 600×400 coffee photo (Standard) on the same PC while other programs were running. On 2027-01-01, with the model loaded and other programs already using about 92% of the CPU, the same photo took a median of 10.0 s.
+On 2027-01-01, with the model loaded and other programs already using about 92% of the CPU, this 600×400 coffee photo (Standard) took a median of 10.0 s on the same PC.
 
 ClipNukki removes backgrounds on your PC. It doesn't upload your images or save them to disk. It goes online only to download a model from GitHub (the first time you use it, or again if the file is damaged), and there is no update check. The result is copied like anything else, so if clipboard history (Win+V) or sync across devices is on, Windows may keep it or send it to your other devices.
 
