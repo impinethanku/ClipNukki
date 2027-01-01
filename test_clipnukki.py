@@ -1340,6 +1340,26 @@ class SettingsLayoutTest(unittest.TestCase):
                     reset(first)
                     steps()
                     self.assertEqual((app.config.get("hotkey"), window.waiting), (left, waiting))
+            with self.subTest("enter after Clear by keyboard"):
+                reset(kept)
+                enter(clear)
+                self.assertEqual((app.config.get("hotkey"), app.win32gui.GetFocus()), (None, choose))
+                later()
+                send(choose, con.WM_KEYDOWN, con.VK_RETURN, 1)  # Tab으로 가지 않고 그대로 누른다
+                self.assertEqual(window.waiting, "hk_press")
+            for name, button in (("change", window.change), ("default", window.reset)):
+                with self.subTest("focus when the folder button is disabled: " + name), \
+                        mock.patch.object(app.SettingsWindow, "expanded", True), \
+                        mock.patch.dict(app.config, model_dir="C:\\models"):
+                    app._moving.clear()
+                    reset()
+                    tab_to(button)
+                    app._moving.set()
+                    self.addCleanup(app._moving.clear)
+                    window.refresh()
+                    self.assertFalse(app.win32gui.IsWindowEnabled(button))
+                    self.assertEqual(app.win32gui.GetFocus(), window.hwnd)
+                    app._moving.clear()
             with self.subTest("the other row right away"):
                 reset()
                 click(window.get)

@@ -2016,6 +2016,11 @@ class SettingsWindow:
             return tr("s_damaged", model=name), "warn"
         return tr("s_missing", model=name), "status"
 
+    def enable(self, button, on):
+        if not on and win32gui.GetFocus() == button:  # 초점이 있는 단추를 잠그면 키보드가 아무 데도 안 간다
+            win32gui.SetFocus(self.hwnd)
+        win32gui.EnableWindow(button, on)
+
     def set_text(self, hwnd, text):
         if win32gui.GetWindowText(hwnd) != text:
             win32gui.SetWindowText(hwnd, text)
@@ -2044,9 +2049,7 @@ class SettingsWindow:
         else:
             self.set_text(self.get, tr("b_get", size=model_size(key)))
         enabled = not _cancel.is_set() if self.cancel_shown else not _moving.is_set() and status != "have"
-        if not enabled and win32gui.GetFocus() == self.get:  # 초점이 있는 단추를 잠그면 키보드가 아무 데도 안 간다
-            win32gui.SetFocus(self.hwnd)
-        win32gui.EnableWindow(self.get, enabled)
+        self.enable(self.get, enabled)
         win32gui.SendMessage(self.progress, 0x0402, done, 0)  # PBM_SETPOS
         hotkey = config.get("hotkey")
         key_name = hotkey_text(hotkey) if hotkey else ""
@@ -2065,8 +2068,8 @@ class SettingsWindow:
         self.set_text(self.advanced, tr("adv_hide" if SettingsWindow.expanded else "adv_show"))
         self.set_text(self.folder, models_dir())
         moving = _moving.is_set()
-        win32gui.EnableWindow(self.reset, bool(config.get("model_dir")) and not moving)
-        win32gui.EnableWindow(self.change, not moving)
+        self.enable(self.reset, bool(config.get("model_dir")) and not moving)
+        self.enable(self.change, not moving)
         checked = int(autostart_enabled())
         if win32gui.SendMessage(self.auto, win32con.BM_GETCHECK, 0, 0) != checked:
             win32gui.SendMessage(self.auto, win32con.BM_SETCHECK, checked, 0)
@@ -2215,6 +2218,10 @@ class SettingsWindow:
             if row and self.again(row, msg.time):
                 return True
         if not self.waiting:
+            # 코드가 초점을 옮긴 "정하기"는 창이 대화 상자가 아니라서 엔터를 못 받는다
+            if key and msg.wParam == win32con.VK_RETURN and msg.hWnd == self.choose:
+                win32gui.PostMessage(self.choose, win32con.BM_CLICK, 0, 0)
+                return True
             return False
         if msg.message in (win32con.WM_LBUTTONDOWN, win32con.WM_RBUTTONDOWN, win32con.WM_MBUTTONDOWN,
                            win32con.WM_NCLBUTTONDOWN, win32con.WM_NCRBUTTONDOWN):
