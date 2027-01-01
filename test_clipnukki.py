@@ -1624,6 +1624,29 @@ class HotkeyTest(unittest.TestCase):
             self.window.on_command(2, 0, cid, 0)
         self.assertEqual(app.config["hotkey"], self.CTRL_SHIFT_N)
 
+    def test_key_after_a_press_dragged_off_the_button_uses_its_own_time(self):
+        """밖으로 끌어서 떼면 단추 알림이 오지 않는다. 남은 누른 때로 다음 키보드 누름을 재면 안 된다."""
+        clock = self.windll.user32.GetMessageTime
+        clock.return_value = 1000
+        self.wait()  # "바꾸기"
+        self.window.stop_waiting()
+        drag_off = mock.Mock(message=app.win32con.WM_LBUTTONDOWN, hWnd=self.window.choose, time=1100)
+        self.window.take_message(drag_off)
+        clock.return_value = 5000
+        self.press(key=app.win32con.VK_SPACE, on=self.window.choose)
+        self.window.on_command(2, 0, self.window.ID_HOTKEY, 0)
+        self.assertEqual(self.window.waiting, "hk_press")  # 한 번에 된다
+        self.window.stop_waiting()
+        self.window.stop_waiting()
+        # 끌어 뗀 뒤에도 키보드 두 번 누름은 한 번이다
+        self.window.start_download, self.window.cancel_shown = mock.Mock(), False
+        self.window.take_message(mock.Mock(message=app.win32con.WM_LBUTTONDOWN, hWnd=self.window.get, time=100))
+        for when in (9000, 9100):
+            clock.return_value = when
+            self.press(key=app.win32con.VK_SPACE, on=self.window.get)
+            self.window.on_command(2, 0, self.window.ID_GET, 0)
+        self.window.start_download.assert_called_once_with()
+
     def test_key_does_the_same_as_a_double_click(self):
         self.tray.run_job = mock.Mock()
         with mock.patch.object(app.threading, "Thread", RunNow), mock.patch.object(app.SettingsWindow, "current", self.window):
