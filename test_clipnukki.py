@@ -998,8 +998,8 @@ class CancelTest(ModelsTestCase):
             gui.EnableWindow.side_effect = enabled.__setitem__
             app._downloading["general"] = 41
             window.refresh()
-            for part in ("High quality", "41%", "Standard is downloaded"):
-                self.assertIn(part, texts[window.status])
+            self.assertEqual(texts[window.status], app.tr("s_busy", model="High quality", percent=41,
+                                                          size=app.model_size("general")))
             self.assertEqual((texts[window.get], enabled[window.get]), ("Cancel", True))
             hidden, progress_on = window.place.call_args[0]
             self.assertEqual(("action" in hidden, progress_on), (False, True))
@@ -1122,6 +1122,18 @@ class SettingsLayoutTest(unittest.TestCase):
                     self.assertLessEqual(abs((first + base + 1) / 2 - (box[1] + box[3]) / 2), 1,
                                          app.win32gui.GetWindowText(control))
 
+    def test_wide_bar_with_a_small_cancel_at_its_right_end(self):
+        with mock.patch.dict(app._downloading, general=41), \
+                mock.patch.object(app, "model_status", lambda k, read=True: ("busy", 41) if k == "general" else ("have", 100)):
+            window = self.open()
+            get, bar, status = (self.rect(hwnd) for hwnd in (window.get, window.progress, window.status))
+            wide = self.rect(window.advanced)[2]
+            self.assertEqual(get[2], wide)  # 다른 단추와 같은 오른쪽 끝
+            self.assertEqual(get[2] - get[0], app.scale(90))
+            self.assertEqual(bar[0], status[0])
+            self.assertGreater(bar[2] - bar[0], (get[2] - get[0]) * 3)
+            self.assertTrue(bar[2] < get[0] and bar[1] >= status[1] + app.scale(18))
+
     def test_cancel_takes_the_place_of_the_button_that_was_pressed(self):
         for hotkey, label in ((None, "Set"), (6 << 8 | ord("N"), "Change")):
             with self.subTest(label), mock.patch.dict(app.config, {"hotkey": hotkey} if hotkey else {}):
@@ -1135,6 +1147,16 @@ class SettingsLayoutTest(unittest.TestCase):
                 self.assertEqual((app.win32gui.GetWindowText(window.choose), self.visible(window.choose),
                                   self.visible(window.clear)), ("Cancel", True, False))
                 self.assertEqual(self.rect(window.choose), before)
+
+
+class DownloadRowTest(unittest.TestCase):
+    def test_a_click_during_a_download_says_why_it_cannot_start(self):
+        tray = app.Tray.__new__(app.Tray)
+        tray.set_tip = mock.Mock()
+        for language, word in (("ko", "누끼를 딸 수 없습니다"), ("en", "can't be removed yet")):
+            with mock.patch.dict(app.config, language=language), app._busy, mock.patch.dict(app._downloading, general=41):
+                tray.run_job()
+                self.assertIn(word, tray.set_tip.call_args[1]["balloon"])
 
 
 class FakeTimer:
@@ -1330,7 +1352,7 @@ class TrayTest(unittest.TestCase):
                 self.assertIn("214 MiB", self.shown[-1][2])
                 progress("step")
                 self.assertIsNone(self.shown[-1][2])
-                second_click("set_busy_dl")
+                second_click("busy_download")
             window = app.SettingsWindow.__new__(app.SettingsWindow)
             window.message = mock.Mock()
             window.start_download()

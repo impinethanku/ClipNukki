@@ -169,7 +169,7 @@ EN = {
     "b_cancel": "Cancel",
     "b_cancelling": "Cancelling…",
     "cancelled": "The model download was cancelled.",
-    "s_have_other": "{model} is downloaded. It works once this download ends or is cancelled.",
+    "busy_download": "A model is downloading, so the background can't be removed yet. Try again when it finishes.",
     "adv_show": "Show advanced settings",
     "adv_hide": "Hide advanced settings",
     "st_have": "downloaded",
@@ -305,7 +305,7 @@ KO = {
     "b_cancel": "취소",
     "b_cancelling": "취소하는 중…",
     "cancelled": "모델 내려받기를 취소했습니다.",
-    "s_have_other": "{model} 모델은 받아 두었습니다. 받기가 끝나거나 취소하면 누끼를 딸 수 있습니다.",
+    "busy_download": "모델을 내려받는 중이라 아직 누끼를 딸 수 없습니다. 받기가 끝나면 다시 눌러 주세요.",
     "adv_show": "고급 설정 보기",
     "adv_hide": "고급 설정 숨기기",
     "st_have": "받아 둠",
@@ -1816,7 +1816,11 @@ class SettingsWindow:
         self.last_layout = (hidden, progress_on)
         # 글 길이가 언어마다 다른 줄은 실제 글자 높이에 맞춘다
         for row in self.rows:
-            if row["name"] == "hotkey":
+            if row["name"] == "action":
+                # 받는 동안은 막대를 넓게 두고 "취소"는 그 오른쪽 끝에 보통 단추 크기로 둔다
+                button, bar = (self.WIDTH - 106, 90) if progress_on else (60, 190), self.WIDTH - 174
+                row["items"] = [(self.get, button[0], 0, button[1], 28), (self.progress, 60, 7, bar, 14)]
+            elif row["name"] == "hotkey":
                 # "정하기"는 오른쪽 끝, "바꾸기"는 "지우기" 왼쪽. 기다리는 동안의 "취소"는 누른 단추가 있던 자리다
                 button_x = self.WIDTH - (204 if "hotkey" in config else 106)
                 w = button_x - 48
@@ -2007,9 +2011,6 @@ class SettingsWindow:
         done = _downloading.get(downloading, 0)
         if downloading not in (None, key):  # 고르지 않은 모델을 받는 중
             text, tone = self.status_text(downloading, "busy", done)
-            for k, (st, _) in states.items():
-                if st == "have":
-                    text += "\n" + tr("s_have_other", model=tr("name_" + k))
         self.colors[self.status] = tone
         self.set_text(self.status, text)
         self.cancel_shown = downloading is not None
@@ -2497,7 +2498,7 @@ class Tray:
         """누끼를 딴다. _busy는 여기서 바로 잡는다. 스레드 안에서 잡으면 그 전에 "원본 다시 복사"가 끼어들 수 있다."""
         global _job
         if not _busy.acquire(blocking=False):
-            self.set_tip(None, balloon=busy_text())
+            self.set_tip(None, balloon=tr("busy_download") if _downloading else busy_text())
             return
         _job = "busy_run"
         _cancel.clear()
