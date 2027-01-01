@@ -1297,6 +1297,8 @@ class MenuTest(unittest.TestCase):
                     items, _ = self.open_menu()
                 self.assertEqual((items[0][1:], items[0][0] & gray), ((app.ID_RUN, running), gray))
                 self.assertEqual(items[-1][0] & gray, 0)  # 작업 중에도 종료할 수 있다
+                self.assertEqual(items[-1][2], {"ko": "종료 (누끼 따기 중단)", "en": "Exit (stops removing)"}[language])
+                self.assertEqual([item[0] & gray for item in items[2:]], [0] * len(items[2:]))
                 with app._busy, mock.patch.object(app, "_job", "set_busy_dl"):  # 받는 중은 누끼를 따는 중이 아니다
                     items, _ = self.open_menu()
                 self.assertEqual(items[0][2], run)

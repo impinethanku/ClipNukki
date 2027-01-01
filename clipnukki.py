@@ -103,6 +103,7 @@ EN = {
     "quality": "Model: {model}",
     "next_download": "\nDownloads {size} on next use.",
     "quit": "Exit",
+    "quit_running": "Exit (stops removing)",
     "language": "Language",
     "auto": "System language",
     "download_percent": "Downloading {model}: {percent}% ({size})",
@@ -239,6 +240,7 @@ KO = {
     "quality": "품질: {model}",
     "next_download": "\n다음 누끼 때 모델 {size}를 내려받습니다.",
     "quit": "종료",
+    "quit_running": "종료 (누끼 따기 중단)",
     "language": "언어",
     "auto": "시스템 언어",
     "download_percent": "{model} 모델 내려받는 중 {percent}% ({size})",
@@ -2685,7 +2687,7 @@ class Tray:
             win32gui.AppendMenu(menu, win32con.MF_POPUP, languages, tr("language"))
             win32gui.AppendMenu(menu, win32con.MF_STRING, ID_SETTINGS, tr("settings"))
             win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
-            win32gui.AppendMenu(menu, win32con.MF_STRING, ID_QUIT, tr("quit"))
+            win32gui.AppendMenu(menu, win32con.MF_STRING, ID_QUIT, tr("quit_running" if running else "quit"))
             try:
                 pos = win32gui.GetCursorPos()
                 # 앞으로 못 나와도 메뉴는 띄운다. 예외로 메뉴까지 건너뛰면 설정과 종료를 열 수 없다.
