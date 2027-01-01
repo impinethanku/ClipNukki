@@ -2363,6 +2363,11 @@ def removing():
     return _busy.locked() and _job == "busy_run"
 
 
+def idle_tip():
+    """설정을 바꾼 뒤 아이콘에 올릴 설명 글. 누끼를 따는 중이면 None(지금 글을 둔다)."""
+    return None if removing() else tr("tip")
+
+
 def busy_text():
     """지금 하고 있는 일의 안내. 배경을 지우려고 모델부터 받는 중이면 받는 중이라고 한다."""
     return tr("set_busy_dl" if _downloading else _job)
@@ -2576,14 +2581,14 @@ class Tray:
             return
         update_config(model=key)
         note = "" if os.path.exists(model_path(key)) else tr("next_download", size=model_size(key))
-        self.set_tip(tr("tip"), balloon=tr("quality", model=tr(key)) + note)
+        self.set_tip(idle_tip(), balloon=tr("quality", model=tr(key)) + note)
 
     def set_trim(self, on):
         update_config(trim=on or None)
 
     def set_model_dir(self, path):
         update_config(model_dir=path or None)
-        self.set_tip(tr("tip"))
+        self.set_tip(idle_tip())
 
     def download_job(self, key):
         try:
@@ -2599,7 +2604,7 @@ class Tray:
     def set_language(self, language):
         if config["language"] != language:
             update_config(language=language)
-            self.set_tip(tr("tip"))
+            self.set_tip(idle_tip())
 
     def register_hotkey(self, hotkey_id, value):
         ok = bool(windll.user32.RegisterHotKey(self.hwnd, hotkey_id, value >> 8 | 0x4000, value & 0xFF))  # MOD_NOREPEAT
@@ -2648,7 +2653,7 @@ class Tray:
             func(*args)
         except OSError as e:
             log(traceback.format_exc())
-            self.set_tip(tr("tip"), balloon=tr("save_fail", error=short_error(e)), error=True)
+            self.set_tip(idle_tip(), balloon=tr("save_fail", error=short_error(e)), error=True)
 
     def on_taskbar(self, hwnd, msg, wparam, lparam):
         self.show_icon()  # 탐색기가 다시 시작되면 아이콘이 사라져 다시 올린다

@@ -1356,6 +1356,22 @@ class TrayTest(unittest.TestCase):
                 threads[0]()
                 self.assertFalse(app._busy.locked())
 
+    def test_changing_settings_during_a_removal_keeps_the_working_text(self):
+        seen = []  # 작업 안에서 난 assert는 job()이 삼키므로 밖에서 견준다
+
+        def job(hwnd, progress):
+            progress("step")
+            seen.append(self.shown[-1][1])
+            for command in (app.ID_GENERAL, 1007, 1008):
+                self.tray.on_command(1, 0, command, 0)
+                seen.append(self.shown[-1][1])
+            return True, "finished"
+        with mock.patch.object(app, "process_clipboard", job), mock.patch.object(app, "save_config"), \
+                mock.patch.object(app, "load_icon", return_value=0), mock.patch.object(app.threading, "Timer"):
+            self.tray.run_job()
+        self.assertTrue(seen == ["ClipNukki: step"] * 4, seen)  # 이 class의 self.fail은 다른 뜻이라 assertEqual을 쓰지 않는다
+        self.assertEqual(self.shown[-1][1:], (app.tr("tip"), "finished"))
+
     def test_double_click_while_busy_says_what_is_running(self):
         def second_click(text):
             self.tray.run_job()
