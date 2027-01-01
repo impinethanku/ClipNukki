@@ -297,7 +297,7 @@ class ModelFileTest(ModelsTestCase):
                         self.download()
                     with mock.patch.dict(app.config, language=language):
                         for text in (str(caught.exception), self.settings_text()):
-                            left = {"en": "old model files (.old) this app left", "ko": "이 앱이 남긴 옛 모델 파일(.old)은 필요 없으면"}[language]
+                            left = {"en": "old model files (.old) this app left", "ko": "ClipNukki가 남긴 옛 모델 파일(.old)은 필요 없으면"}[language]
                             self.assertEqual((left in text, ".old" in text), (kept, kept), text)
             self.assertIn(name, self.files(self.old))
             os.remove(os.path.join(self.old, name))
@@ -848,7 +848,7 @@ class ClipboardTest(unittest.TestCase):
 
     def test_done_notice_has_no_seconds_and_the_log_keeps_them(self):
         lines = []
-        for language, notice in (("ko", "누끼 완료. 붙여 넣으면 됩니다."), ("en", "Background removed. You can paste the result.")):
+        for language, notice in (("ko", "누끼 완료. 원하는 곳에 붙여넣으면 됩니다."), ("en", "Background removed. You can paste the result.")):
             with mock.patch.dict(app.config, language=language), mock.patch.object(app, "log", lines.append):
                 self.assertEqual(self.run_on({app.PNG_FORMAT: png(Image.new("RGB", (4, 4)))}), (True, notice))
         self.assertEqual(len([line for line in lines if re.fullmatch(r"processed in \d+\.\ds \(ok\)", line)]), 2)
@@ -1010,7 +1010,7 @@ class CancelTest(ModelsTestCase):
             app._cancel.clear()
             with mock.patch.dict(app.config, model="general"):
                 window.refresh()
-                window.on_command(99, 0, window.ID_GET, 0)  # 지금 받기
+                window.on_command(99, 0, window.ID_GET, 0)  # 지금 내려받기
                 self.assertEqual(texts[window.get], "Cancel")
                 clock[0] += 100
                 window.on_command(99, 0, window.ID_GET, 0)  # 더블클릭의 두 번째 누름
@@ -1075,7 +1075,7 @@ class SettingsLayoutTest(unittest.TestCase):
                 self.assertFalse(any("·" in text for text, _ in self.texts(window)))
         with mock.patch.dict(app.config, language="ko"):
             window.refresh()
-            self.assertIn("기본: 빠름, 보통 품질, 214 MiB, 받아 둠", [text for text, _ in self.texts(window)])
+            self.assertIn("기본: 빠름, 보통 품질, 214 MiB, 내려받아 둠", [text for text, _ in self.texts(window)])
         window.refresh()
         window.on_command(window.hwnd, 0, window.ID_ADVANCED, 0)
         shown = [text for text, visible in self.texts(window) if visible]
@@ -1121,6 +1121,15 @@ class SettingsLayoutTest(unittest.TestCase):
                     base = max(y for y, n in enumerate(rows) if n >= max(rows) * .35)  # 글자 몸통의 밑선
                     self.assertLessEqual(abs((first + base + 1) / 2 - (box[1] + box[3]) / 2), 1,
                                          app.win32gui.GetWindowText(control))
+
+    def test_a_long_failure_notice_is_not_cut_off(self):
+        long = ("failed", 0)
+        with mock.patch.object(app, "model_status", lambda k, read=True: long), \
+                mock.patch.dict(app._download_error, lite=("disk_old", "")), mock.patch.dict(app.config, language="ko"):
+            window = self.open()
+            top, bottom = self.rect(window.status)[1::2]
+            self.assertGreaterEqual(bottom - top, app.scale(window.text_height(window.status, window.WIDTH - 76)))
+            self.assertLess(bottom, self.rect(window.get)[1])
 
     def test_advanced_button_is_as_wide_as_its_text_and_ends_at_the_right(self):
         for language in ("ko", "en"):
