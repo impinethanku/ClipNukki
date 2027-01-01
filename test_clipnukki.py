@@ -1168,6 +1168,12 @@ class DownloadRowTest(unittest.TestCase):
                 self.assertIn(word, tray.set_tip.call_args[1]["balloon"])
 
 
+class WordingTest(unittest.TestCase):
+    def test_no_three_dots_or_middle_dots_on_screen(self):
+        for table in (app.EN, app.KO):
+            self.assertEqual([text for text in table.values() if "..." in text or "·" in text], [])
+
+
 class FakeTimer:
     """threading.Timer 대신 쓴다. fire()를 부를 때까지 아무것도 하지 않는다."""
     made = []
