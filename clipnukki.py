@@ -1374,18 +1374,20 @@ ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
 
 def draw_icon(s, state="idle"):
-    """s×s 아이콘. state는 'idle', 'work'(해가 고리), 'done'(초록 체크), 'fail'(빨간 느낌표).
+    """s×s 아이콘. state는 'idle', 'work'(주황 바탕에 흰 고리), 'done'(초록 체크), 'fail'(빨간 느낌표).
 
     16배로 그려 줄인다. 24 미만은 산을 빼고 해 자리를 따로 잡는다."""
     u = s * 16
     blue, yellow, white = (58, 98, 224, 255), (255, 201, 51, 255), (255, 255, 255, 255)
-    im = Image.new("RGBA", (u, u), {"done": (24, 140, 76, 255), "fail": (206, 48, 48, 255)}.get(state, blue))
+    im = Image.new("RGBA", (u, u), {"work": (222, 138, 0, 255), "done": (24, 140, 76, 255), "fail": (206, 48, 48, 255)}.get(state, blue))
     d = ImageDraw.Draw(im)
 
     def circle(center, radius, fill):
         d.ellipse([(center - radius) * u, (center - radius) * u, (center + radius) * u, (center + radius) * u], fill=fill)
 
-    if state == "done":
+    if state == "work":
+        d.arc([.2 * u, .2 * u, .8 * u, .8 * u], -60, 210, fill=white, width=max(2 * 16, int(.14 * u)))
+    elif state == "done":
         width = max(2 * 16, int(.13 * u))
         points = [(.24 * u, .53 * u), (.43 * u, .71 * u), (.77 * u, .32 * u)]
         d.line(points, fill=white, width=width, joint="curve")
@@ -1398,8 +1400,6 @@ def draw_icon(s, state="idle"):
     else:
         center = .315 if s >= 24 else .345
         circle(center, .16 if s >= 24 else .17, yellow)
-        if state == "work":
-            circle(center, .08, blue)
         if s >= 24:
             d.polygon([(0, u), (0, .86 * u), (.27 * u, .60 * u), (.56 * u, .86 * u), (.56 * u, u)], fill=(140, 172, 255, 255))
         cell = max(4, round(s * .235))  # 바둑판 한 칸

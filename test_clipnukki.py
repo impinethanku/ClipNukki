@@ -1482,6 +1482,12 @@ class IconTest(unittest.TestCase):
             drawn = {app.draw_icon(s, state).tobytes() for state in ("idle", "work", "done", "fail")}
             self.assertEqual(len(drawn), 4)
 
+    def test_the_working_icon_differs_from_idle_by_colour_at_tray_sizes(self):
+        for s in (16, 24, 28):
+            with self.subTest(s):
+                left = app.draw_icon(s, "work").getpixel((1, s // 2))
+                self.assertLessEqual(max(abs(a - b) for a, b in zip(left, (222, 138, 0, 255))), 2)
+
     def test_windows_accepts_every_state(self):
         for state in ("idle", "work", "done", "fail"):
             for size in (16, 20, 24, 28, 32, 40):
