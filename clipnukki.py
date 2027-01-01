@@ -191,7 +191,7 @@ EN = {
     "clip_partial": "Background removed, but only some clipboard formats could be written. Some apps may paste it without transparency.",
     "clip_restored": "Could not put the result on the clipboard, so what you copied was put back. Try again.",
     "clip_partial_restore": "Could not put the result on the clipboard, and only part of what you copied could be put back. If pasting doesn't work, copy it again.",
-    "clip_other_formats": " Other content copied with it, such as text, was not put back.",
+    "clip_other_formats": " Other formats copied with it were not put back.",
     "clip_lost": "Could not put the result on the clipboard, and what you copied could not be put back. Copy it again.",
     "save_fail": "Could not save the setting, so the previous value is kept.\n{error}",
     "save_fail_short": "Could not save the setting: {error}",
@@ -329,7 +329,7 @@ KO = {
     "clip_partial": "누끼는 땄지만 결과의 일부 형식만 클립보드에 넣었습니다. 붙여넣는 프로그램에 따라 투명 배경이 유지되지 않을 수 있습니다.",
     "clip_restored": "결과를 클립보드에 넣지 못해, 복사했던 내용을 되돌려 놓았습니다. 다시 시도해 주세요.",
     "clip_partial_restore": "결과를 클립보드에 넣지 못했고, 복사했던 내용도 일부 형식만 되돌렸습니다. 붙여넣기가 안 되면 다시 복사해 주세요.",
-    "clip_other_formats": " 함께 복사된 글자 같은 다른 형식은 되돌리지 못했습니다.",
+    "clip_other_formats": " 함께 복사된 다른 형식은 되돌리지 못했습니다.",
     "clip_lost": "결과를 클립보드에 넣지 못했고 복사했던 내용도 되돌리지 못했습니다. 다시 복사해 주세요.",
     "save_fail": "설정을 저장하지 못해 이전 값을 그대로 씁니다.\n{error}",
     "save_fail_short": "설정을 저장하지 못했습니다: {error}",
@@ -1275,8 +1275,10 @@ def copy_original(hwnd):
     return done, tr(text) + (tr("clip_other_formats") if last_restore_dropped_other else "")
 
 
-# 되돌리는 형식: 이미지(PNG, DIBV5, DIB)와 탐색기 파일 목록. 클립보드의 나머지 형식(글자, HTML, 앱 전용 형식,
+# 되돌리는 형식: 이미지(PNG, DIBV5, DIB), 탐색기 파일 목록, 글자. 클립보드의 나머지 형식(HTML, 앱 전용 형식,
 # 비트맵 핸들 같은 GDI 객체, 늦게 만들어지는 형식)은 바이트로 안전하게 복제할 수 없어서 보관하지 않는다.
+# 글자를 넣으면 Windows가 나머지 글자 형식과 언어 표시를 만들어 준다
+TEXT_FAMILY = {win32con.CF_UNICODETEXT, win32con.CF_TEXT, win32con.CF_OEMTEXT, win32con.CF_LOCALE}
 IMAGE_FAMILY = {win32con.CF_BITMAP, win32con.CF_DIB, win32con.CF_DIBV5, win32con.CF_PALETTE, win32con.CF_HDROP}
 last_restore_dropped_other = False
 
@@ -1292,7 +1294,7 @@ def has_other_formats():
             fmt = wcb.EnumClipboardFormats(fmt)
             if not fmt:
                 return False
-            if fmt == win32con.CF_UNICODETEXT or not files_only and fmt not in IMAGE_FAMILY and fmt != PNG_FORMAT:
+            if not files_only and fmt not in IMAGE_FAMILY | TEXT_FAMILY | {PNG_FORMAT}:
                 return True
     except pywintypes.error:
         return False
@@ -1323,6 +1325,12 @@ def snapshot_clipboard():
         except pywintypes.error as e:
             missed += 1
             log(f"could not keep clipboard file list: {e!r}")
+    if wcb.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
+        try:  # 그림과 파일 뒤에 둔다. copy_original이 첫 항목으로 안내 문구를 고른다
+            saved.append((win32con.CF_UNICODETEXT, wcb.GetClipboardData(win32con.CF_UNICODETEXT)))
+        except pywintypes.error as e:
+            missed += 1
+            log(f"could not keep clipboard text: {e!r}")
     return saved, missed
 
 

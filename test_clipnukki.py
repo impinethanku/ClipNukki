@@ -689,10 +689,10 @@ class ClipboardTest(unittest.TestCase):
             files, shell = {self.FILES: app.dropfiles_bytes((path,))}, {0xC123: b"Shell IDList Array"}
             for formats, back, text, dropped in (
                     ({app.PNG_FORMAT: picture}, {app.PNG_FORMAT: picture}, "original_done", False),
-                    ({app.PNG_FORMAT: picture, 13: b"text"}, {app.PNG_FORMAT: picture}, "original_done", True),
+                    ({app.PNG_FORMAT: picture, 13: b"text"}, {app.PNG_FORMAT: picture, 13: b"text"}, "original_done", False),
                     ({app.PNG_FORMAT: picture, **shell}, {app.PNG_FORMAT: picture}, "original_done", True),
                     ({self.FILES: (path,), **shell}, files, "original_files", False),  # 탐색기에서 복사한 파일
-                    ({self.FILES: (path,), 13: b"text"}, files, "original_files", True)):
+                    ({self.FILES: (path,), 13: b"text"}, {**files, 13: b"text"}, "original_files", False)):
                 with self.subTest(list(formats)):
                     self.assertTrue(self.run_on(formats)[0])
                     tray = self.tray()
@@ -776,6 +776,26 @@ class ClipboardTest(unittest.TestCase):
             finally:
                 self.clipboard.refusing = ()
         return mock.patch.object(app, "put_back", put_back)
+
+    def test_text_copied_with_the_picture_comes_back_when_the_result_cannot_be_written(self):
+        picture = png(Image.new("RGB", (4, 4)))
+        for extra, note in (({}, ""), ({0xC123: b"<b>html</b>"}, app.tr("clip_other_formats"))):
+            with self.subTest(note=bool(note)):
+                formats = {app.PNG_FORMAT: picture, 13: b"text", **extra}
+                with self.cannot_write_result():
+                    self.assertEqual(self.run_on(formats), (False, app.tr("clip_restored") + note))
+                self.assertEqual(self.clipboard.formats, {app.PNG_FORMAT: picture, 13: b"text"})
+
+    def cannot_write_result(self):
+        """결과 세 형식은 못 넣고, 그 뒤에 원본을 되돌리는 것은 된다."""
+        real, calls = FakeClipboard.SetClipboardData, []
+
+        def put(clipboard, fmt, data):
+            calls.append(fmt)
+            if len(calls) <= 3:
+                raise app.pywintypes.error(0, "SetClipboardData", "")
+            real(clipboard, fmt, data)
+        return mock.patch.object(FakeClipboard, "SetClipboardData", put)
 
     def test_failed_restore_says_what_is_left(self):
         image = Image.new("RGB", (4, 4), (1, 2, 3))
