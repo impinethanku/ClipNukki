@@ -279,7 +279,7 @@ class ModelFileTest(ModelsTestCase):
                         locked[:] = [True] * (state == "st_unread")
                         window.refresh()
                         self.assertEqual((opened, sorted(seen)), ([key], ["general", "lite"]))
-                        self.assertEqual(tuple(texts[window.radio[k]].split(" · ")[-1] for k in (key, other)),
+                        self.assertEqual(tuple(texts[window.radio[k]].split(", ")[-1] for k in (key, other)),
                                          (app.tr(state), app.tr("st_have")))
 
     def test_full_disk_mentions_kept_files(self):
@@ -1059,8 +1059,8 @@ class SettingsLayoutTest(unittest.TestCase):
     def test_one_line_per_model_and_one_line_for_language_and_advanced(self):
         window = self.open()
         shown = [text for text, visible in self.texts(window) if visible]
-        self.assertIn("Standard · Faster · Good results · 214 MiB · Downloaded", shown)
-        self.assertIn("High quality · Slower · Best results · 928 MiB · Not yet", shown)
+        self.assertIn("Standard: faster, good results, 214 MiB, downloaded", shown)
+        self.assertIn("High quality: slower, best results, 928 MiB, not yet", shown)
         self.assertIn("Uses about 7 GB of memory", shown)
         for header in ("Speed", "Result", "Download", "Memory", "Status"):
             self.assertNotIn(header, shown)
@@ -1068,6 +1068,14 @@ class SettingsLayoutTest(unittest.TestCase):
         self.assertLessEqual(abs((language[1] + language[3]) - (button[1] + button[3])), 2)
         self.assertGreater(button[0], language[2])
         self.assertEqual(any(text.startswith("©") for text in shown), False)
+        for language in ("ko", "en"):
+            with mock.patch.dict(app.config, language=language):
+                window.refresh()
+                self.assertFalse(any("·" in text for text, _ in self.texts(window)))
+        with mock.patch.dict(app.config, language="ko"):
+            window.refresh()
+            self.assertIn("기본: 빠름, 보통 품질, 214 MiB, 받아 둠", [text for text, _ in self.texts(window)])
+        window.refresh()
         window.on_command(window.hwnd, 0, window.ID_ADVANCED, 0)
         shown = [text for text, visible in self.texts(window) if visible]
         self.assertTrue(any(text.startswith("©") for text in shown))

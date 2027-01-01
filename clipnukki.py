@@ -128,10 +128,11 @@ EN = {
     "set_quality": "Model",
     "name_lite": "Standard",
     "name_general": "High quality",
-    "speed_lite": "Faster",
-    "speed_general": "Slower",
-    "q_lite": "Good results",
-    "q_general": "Best results",
+    "model_line": "{name}: {speed}, {quality}, {size}, {state}",
+    "speed_lite": "faster",
+    "speed_general": "slower",
+    "q_lite": "good results",
+    "q_general": "best results",
     "mem": "Uses about {gb} GB of memory",
     "hint": "Standard is enough to start. If fine edges such as hair look rough, switch to High quality.",
     "low_mem": "This PC has {have} GB of memory, so {model} may be very slow or fail. Close other apps first.",
@@ -171,12 +172,12 @@ EN = {
     "s_have_other": "{model} is downloaded. It works once this download ends or is cancelled.",
     "adv_show": "Show advanced settings",
     "adv_hide": "Hide advanced settings",
-    "st_have": "Downloaded",
-    "st_missing": "Not yet",
+    "st_have": "downloaded",
+    "st_missing": "not yet",
     "st_busy": "{percent}%",
-    "st_failed": "Failed",
-    "st_unread": "Can't read",
-    "st_damaged": "Damaged",
+    "st_failed": "failed",
+    "st_unread": "can't read",
+    "st_damaged": "damaged",
     "s_damaged": "The {model} model file is damaged. Download it again.",
     "s_fail_disk": "Not enough disk space for the {model} model ({size}). Free up space or choose another model folder under advanced settings.",
     "s_fail_disk_old": "Not enough disk space for the {model} model ({size}). Free up space, change the model folder, or delete the old model files (.old) this app left there if not needed.",
@@ -263,6 +264,7 @@ KO = {
     "set_quality": "모델",
     "name_lite": "기본",
     "name_general": "고품질",
+    "model_line": "{name}: {speed}, {quality}, {size}, {state}",
     "speed_lite": "빠름",
     "speed_general": "느림",
     "q_lite": "보통 품질",
@@ -306,7 +308,7 @@ KO = {
     "s_have_other": "{model} 모델은 받아 두었습니다. 받기가 끝나거나 취소하면 누끼를 딸 수 있습니다.",
     "adv_show": "고급 설정 보기",
     "adv_hide": "고급 설정 숨기기",
-    "st_have": "받음",
+    "st_have": "받아 둠",
     "st_missing": "안 받음",
     "st_busy": "{percent}%",
     "st_failed": "받지 못함",
@@ -1940,8 +1942,8 @@ class SettingsWindow:
         for k, (st, percent) in states.items():
             win32gui.SendMessage(self.radio[k], win32con.BM_SETCHECK, int(key == k), 0)
             state = tr("st_busy", percent=percent) if st == "busy" else tr("st_" + st)
-            self.set_text(self.radio[k], " · ".join(
-                (tr("name_" + k), tr("speed_" + k), tr("q_" + k), model_size(k), state)))
+            self.set_text(self.radio[k], tr("model_line", name=tr("name_" + k), speed=tr("speed_" + k),
+                                            quality=tr("q_" + k), size=model_size(k), state=state))
         status, percent = states[key]
         text, tone = self.status_text(key, status, percent)
         downloading = next(iter(list(_downloading)), None)
