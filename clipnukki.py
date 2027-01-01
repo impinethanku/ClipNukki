@@ -72,6 +72,7 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PERSONAL_LNK = "클립보드 누끼.lnk"
 LANGUAGE_IDS = {1006: "auto", 1007: "en", 1008: "ko"}
 IDLE_UNLOAD = 5 * 60
+DONE_SECONDS = 2  # 완료 아이콘을 보여 주는 시간
 # 단축키는 설정에 (MOD_ALT 1 | MOD_CONTROL 2 | MOD_SHIFT 4) << 8 | 가상 키 하나의 정수로 적는다
 HOTKEY_MODS = ((2, win32con.VK_CONTROL, "Ctrl"), (1, win32con.VK_MENU, "Alt"), (4, win32con.VK_SHIFT, "Shift"))
 HOTKEY_KEYS = {ord(c): c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"}
@@ -1335,16 +1336,70 @@ def process_clipboard(hwnd, progress=lambda s: None):
     return True, tr("done", seconds=time.monotonic() - t)
 
 
-def make_icon(path):
-    s = 64
-    im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+# 아이콘 그림은 draw_icon 한 곳에서 정한다. clipnukki.ico(실행 파일, 설정 창, 쉬는 중 트레이)는 make_icon으로 만든 것이다.
+ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
+
+
+def draw_icon(s, state="idle"):
+    """s×s 아이콘. state는 'idle', 'work'(해가 고리), 'done'(초록 체크), 'fail'(빨간 느낌표).
+
+    16배로 그려 줄인다. 24 미만은 산을 빼고 해 자리를 따로 잡는다."""
+    u = s * 16
+    blue, yellow, white = (58, 98, 224, 255), (255, 201, 51, 255), (255, 255, 255, 255)
+    im = Image.new("RGBA", (u, u), {"done": (24, 140, 76, 255), "fail": (206, 48, 48, 255)}.get(state, blue))
     d = ImageDraw.Draw(im)
-    for y in range(0, s, 16):
-        for x in range(0, s, 16):
-            fill = (200, 200, 200, 255) if (x + y) // 16 % 2 == 0 else (255, 255, 255, 255)
-            d.rectangle([x, y, x + 15, y + 15], fill=fill)
-    d.ellipse([12, 12, 52, 52], fill=(255, 210, 63, 255), outline=(30, 30, 30, 255), width=4)
-    im.save(path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64)])
+
+    def circle(center, radius, fill):
+        d.ellipse([(center - radius) * u, (center - radius) * u, (center + radius) * u, (center + radius) * u], fill=fill)
+
+    if state == "done":
+        width = max(2 * 16, int(.13 * u))
+        points = [(.24 * u, .53 * u), (.43 * u, .71 * u), (.77 * u, .32 * u)]
+        d.line(points, fill=white, width=width, joint="curve")
+        for x, y in points:
+            d.ellipse([x - width / 2, y - width / 2, x + width / 2, y + width / 2], fill=white)
+    elif state == "fail":
+        width = max(2 * 16, int(.13 * u))
+        d.rounded_rectangle([u / 2 - width / 2, .18 * u, u / 2 + width / 2, .60 * u], width * .4, fill=white)
+        d.ellipse([u / 2 - width * .6, .69 * u, u / 2 + width * .6, .69 * u + width * 1.2], fill=white)
+    else:
+        center = .315 if s >= 24 else .345
+        circle(center, .16 if s >= 24 else .17, yellow)
+        if state == "work":
+            circle(center, .08, blue)
+        if s >= 24:
+            d.polygon([(0, u), (0, .86 * u), (.27 * u, .60 * u), (.56 * u, .86 * u), (.56 * u, u)], fill=(140, 172, 255, 255))
+        cell = max(4, round(s * .235))  # 바둑판 한 칸
+        start = s - 2 * cell
+        edge = (start - max(1, round(s * .045))) * 16  # 산과 바둑판 사이의 틈
+        d.rectangle([edge, edge, u, u], fill=blue)
+        for i in range(2):
+            for j in range(2):
+                d.rectangle([(start + i * cell) * 16, (start + j * cell) * 16,
+                             (start + (i + 1) * cell) * 16 - 1, (start + (j + 1) * cell) * 16 - 1],
+                            fill=white if (i + j) % 2 == 0 else (150, 164, 190, 255))
+    rounded = Image.new("L", (u, u), 0)
+    ImageDraw.Draw(rounded).rounded_rectangle([0, 0, u - 1, u - 1], .2 * u, fill=255)
+    out = Image.new("RGBA", (u, u), (0, 0, 0, 0))
+    out.paste(im, (0, 0), rounded)
+    return out.resize((s, s), Image.Resampling.LANCZOS)
+
+
+def make_icon(path):
+    frames = [draw_icon(s) for s in ICON_SIZES]
+    frames[-1].save(path, "ICO", sizes=[(s, s) for s in ICON_SIZES], append_images=frames[:-1])
+
+
+def load_icon(state, size):
+    """트레이에 쓸 아이콘 핸들. 쉬는 중은 앱 파일의 그림을 읽고 나머지는 그 자리에서 그린다. 못 만들면 0."""
+    if state == "idle":
+        return win32gui.LoadImage(0, icon_file(), win32con.IMAGE_ICON, size, size, win32con.LR_LOADFROMFILE)
+    buf = io.BytesIO()
+    draw_icon(size, state).save(buf, "PNG")
+    data = buf.getvalue()
+    create = windll.user32.CreateIconFromResourceEx
+    create.restype = wintypes.HANDLE
+    return create(data, len(data), True, 0x00030000, size, size, 0) or 0
 
 
 def startup_dir():
@@ -2189,9 +2244,11 @@ class Tray:
     hotkey_on = False  # 설정에 적힌 단축키가 지금 등록돼 있는지
     hotkey_notice = False
     hotkey_held = False  # 정하면서 누른 키를 아직 안 뗐다
+    state = "idle"  # 아이콘 모양: 'idle', 'work', 'done', 'fail'
+    done_timer = None
+    icons = None  # 모양마다 한 번 만든 아이콘 핸들. 끝낼 때 지운다
 
     def __init__(self):
-        icon = icon_file()
         self.balloon_settings = False
         self.tip = tr("tip")
         self.tip_lock = threading.RLock()  # 끝난 작업의 문구가 뒤늦게 다시 올라가지 않게 글 고르기와 올리기를 묶는다
@@ -2209,8 +2266,7 @@ class Tray:
         }
         win32gui.RegisterClass(wc)
         self.hwnd = win32gui.CreateWindow(wc.lpszClassName, APP, 0, 0, 0, 0, 0, 0, 0, wc.hInstance, None)
-        self.hicon = win32gui.LoadImage(wc.hInstance, icon, win32con.IMAGE_ICON, 0, 0,
-                                        win32con.LR_LOADFROMFILE | win32con.LR_DEFAULTSIZE)
+        self.hicon = self.state_icon("idle")
         if not windll.user32.AddClipboardFormatListener(self.hwnd):
             log("could not watch the clipboard")  # 그래도 메뉴를 열거나 되돌릴 때 번호를 견주므로 새 복사를 덮지는 않는다
         if "hotkey" in config:
@@ -2265,6 +2321,40 @@ class Tray:
                 log(f"tray update failed: {e!r}")
                 return False
 
+    def state_icon(self, state):
+        if self.icons is None:
+            self.icons = {}
+        if not self.icons.get(state):
+            self.icons[state] = load_icon(state, win32api.GetSystemMetrics(win32con.SM_CXSMICON))
+        return self.icons[state] or self.icons.get("idle", 0)
+
+    def set_state(self, state):
+        """아이콘 모양을 바꿔 둔다. 화면에는 다음 set_tip이 올리고, 올리지 못해도 다시 올릴 때 이 모양이 나간다."""
+        with self.tip_lock:
+            if self.done_timer:
+                self.done_timer.cancel()
+                self.done_timer = None
+            self.state = state
+            self.hicon = self.state_icon(state)
+
+    def show_result(self, state, **notice):
+        """작업이 끝난 모양과 알림을 올린다. 완료 모양은 잠시 뒤에 되돌리고, 실패 모양은 남긴다."""
+        self.set_state(state)
+        shown = self.set_tip(tr("tip"), **notice)
+        if state == "done":
+            with self.tip_lock:
+                timer = threading.Timer(DONE_SECONDS, lambda: self.end_done(timer))
+                timer.daemon = True
+                self.done_timer = timer
+                timer.start()
+        return shown
+
+    def end_done(self, timer):
+        with self.tip_lock:
+            if self.done_timer is timer:  # 그 사이에 다음 작업이 시작됐으면 건드리지 않는다
+                self.set_state("idle")
+                self.set_tip(None)
+
     def run_job(self):
         global _job
         if not _busy.acquire(blocking=False):
@@ -2284,20 +2374,23 @@ class Tray:
             self.set_tip(tr("title") + ": " + s, balloon=balloon, settings=True)
 
         try:
+            self.set_state("work")
+            self.set_tip(None)
             ok, msg = process_clipboard(self.hwnd, progress)
             log(msg)
             tip = ok and "original_tip" not in config and current_original()
-            if self.set_tip(tr("tip"), balloon=msg + (tr("original_tip") if tip else ""), error=not ok) and tip:
+            if self.show_result("done" if ok else "fail",
+                                balloon=msg + (tr("original_tip") if tip else ""), error=not ok) and tip:
                 try:
                     update_config(original_tip=True)
                 except OSError as e:
                     log(f"could not save original_tip: {e!r}")  # 다음에 한 번 더 보일 뿐이다
         except DownloadError as e:
             log(traceback.format_exc())
-            self.set_tip(tr("tip"), balloon=str(e), error=True, settings=True)
+            self.show_result("fail", balloon=str(e), error=True, settings=True)
         except Exception as e:
             log(traceback.format_exc())
-            self.set_tip(tr("tip"), balloon=tr("memory") if out_of_memory(e) else tr("error", error=e), error=True)
+            self.show_result("fail", balloon=tr("memory") if out_of_memory(e) else tr("error", error=e), error=True)
         finally:
             _busy.release()
             schedule_unload()
@@ -2398,8 +2491,12 @@ class Tray:
     def on_tray(self, hwnd, msg, wparam, lparam):
         if lparam == win32con.WM_LBUTTONDBLCLK:
             threading.Thread(target=self.run_job, daemon=True).start()
-        elif lparam == NIN_BALLOONUSERCLICK and self.balloon_settings:
-            SettingsWindow.show(self)
+        elif lparam == NIN_BALLOONUSERCLICK:
+            if self.state == "fail":  # 알림을 봤다
+                self.set_state("idle")
+                self.set_tip(None)
+            if self.balloon_settings:
+                SettingsWindow.show(self)
         elif lparam == win32con.WM_RBUTTONUP:
             menu = win32gui.CreatePopupMenu()
             running = removing()
@@ -2462,6 +2559,13 @@ class Tray:
             win32gui.Shell_NotifyIcon(win32gui.NIM_DELETE, (self.hwnd, 0))
         except pywintypes.error as e:
             log(f"tray remove failed: {e!r}")  # 아이콘을 못 지워도 종료는 해야 한다
+        with self.tip_lock:
+            if self.done_timer:
+                self.done_timer.cancel()
+                self.done_timer = None
+            for icon in (self.icons or {}).values():
+                windll.user32.DestroyIcon(icon)
+            self.icons = None
         win32gui.PostQuitMessage(0)
         return 0
 

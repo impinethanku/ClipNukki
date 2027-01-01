@@ -659,8 +659,10 @@ class ClipboardTest(unittest.TestCase):
     def tray(self):
         """가짜 클립보드를 쓰는 트레이. menu()는 "원본 다시 복사"가 눌리는지, balloons는 뜬 알림이다."""
         tray, self.balloons = app.Tray.__new__(app.Tray), []
-        tray.hwnd, tray.set_tip = 0, lambda tip, balloon=None, **options: self.balloons.append(balloon) or True
-        for patch in (mock.patch.object(app, "wcb", self.clipboard), mock.patch.object(app, "schedule_unload")):
+        tray.hwnd, tray.tip_lock = 0, threading.RLock()
+        tray.set_tip = lambda tip, balloon=None, **options: balloon and self.balloons.append(balloon) or True
+        for patch in (mock.patch.object(app, "wcb", self.clipboard), mock.patch.object(app, "schedule_unload"),
+                      mock.patch.object(app, "load_icon", return_value=0), mock.patch.object(app.threading, "Timer")):
             patch.start()
             self.addCleanup(patch.stop)
         return tray
@@ -912,6 +914,102 @@ class ClipboardTest(unittest.TestCase):
             img.info["icc_profile"] = b"\0" * 16 + space + b"\0" * 108
             out, _ = app.remove_bg(img, lambda text: None)
             self.assertEqual("icc_profile" in Image.open(io.BytesIO(png(out))).info, kept, mode)
+
+
+class FakeTimer:
+    """threading.Timer 대신 쓴다. fire()를 부를 때까지 아무것도 하지 않는다."""
+    made = []
+
+    def __init__(self, seconds, function):
+        self.seconds, self.fire, self.cancelled = seconds, function, False
+        FakeTimer.made.append(self)
+
+    def start(self):
+        pass
+
+    def cancel(self):
+        self.cancelled = True
+
+
+class IconTest(unittest.TestCase):
+    def test_the_app_file_holds_the_drawn_icon_at_every_size(self):
+        icon = Image.open(os.path.join(os.path.dirname(os.path.abspath(app.__file__)), "clipnukki.ico"))
+        self.assertEqual(sorted(icon.info["sizes"]), [(s, s) for s in (16, 20, 24, 32, 40, 48, 64, 128, 256)])
+        for s in app.ICON_SIZES:
+            with self.subTest(s):
+                frame = np.asarray(icon.ico.getimage((s, s)).convert("RGBA")).astype(int)
+                self.assertLessEqual(np.abs(frame - np.asarray(app.draw_icon(s)).astype(int)).max(), 2)
+        for s in (16, 32):
+            drawn = {app.draw_icon(s, state).tobytes() for state in ("idle", "work", "done", "fail")}
+            self.assertEqual(len(drawn), 4)
+
+    def test_windows_accepts_every_state(self):
+        for state in ("idle", "work", "done", "fail"):
+            for size in (16, 20, 24, 28, 32, 40):
+                with self.subTest(state, size=size):
+                    icon = app.load_icon(state, size)
+                    self.assertTrue(icon)
+                    app.windll.user32.DestroyIcon(icon)
+
+    def test_icon_follows_the_job(self):
+        shown, made, asked = [], [], []
+        FakeTimer.made = []
+
+        def load(state, size):
+            made.append(state)
+            asked.append(size)
+            return "icon-" + state
+
+        def notify(message, data):
+            if message != app.win32gui.NIM_DELETE:
+                shown.append((message, data[4]))
+        windll = mock.MagicMock()
+        tray = app.Tray.__new__(app.Tray)
+        tray.hwnd, tray.balloon_settings, tray.tip, tray.tip_lock = 1, False, "tip", threading.RLock()
+        with mock.patch.dict(app.config, language="en"), mock.patch.object(app, "log", lambda m: None), \
+                mock.patch.object(app, "load_icon", load), mock.patch.object(app, "windll", windll), \
+                mock.patch.object(app, "schedule_unload"), mock.patch.object(app.threading, "Timer", FakeTimer), \
+                mock.patch.object(app.win32gui, "Shell_NotifyIcon", notify), \
+                mock.patch.object(app, "current_original", return_value=None), \
+                mock.patch.object(app.SettingsWindow, "show"):
+            def job(result):
+                def process(hwnd, progress):
+                    self.assertEqual((tray.state, shown[-1][1]), ("work", "icon-work"))
+                    tray.on_taskbar(1, 0, 0, 0)  # 작업 중에 탐색기가 다시 시작됐다
+                    self.assertEqual(shown[-1], (app.win32gui.NIM_ADD, "icon-work"))
+                    if isinstance(result, Exception):
+                        raise result
+                    return result, "message"
+                with mock.patch.object(app, "process_clipboard", process):
+                    tray.run_job()
+
+            job(True)
+            done = FakeTimer.made[-1]
+            self.assertEqual((tray.state, shown[-1][1], done.seconds), ("done", "icon-done", 2))
+            done.fire()
+            self.assertEqual((tray.state, shown[-1][1]), ("idle", "icon-idle"))
+            for failure in (False, RuntimeError("boom"), app.DownloadError("no", "net")):
+                with self.subTest(failure):
+                    job(failure)
+                    self.assertEqual((tray.state, shown[-1][1]), ("fail", "icon-fail"))
+                    tray.on_taskbar(1, 0, 0, 0)
+                    self.assertEqual(shown[-1], (app.win32gui.NIM_ADD, "icon-fail"))
+                    tray.on_tray(1, 0, 0, app.NIN_BALLOONUSERCLICK)
+                    self.assertEqual((tray.state, shown[-1][1]), ("idle", "icon-idle"))
+            job(False)
+            job(True)  # 다음 작업을 시작하면 실패 모양이 걷힌다
+            old = FakeTimer.made[-1]
+            job(False)
+            self.assertTrue(old.cancelled)
+            old.fire()  # 이미 시작된 타이머가 뒤늦게 와도 새 결과를 지우지 않는다
+            self.assertEqual(tray.state, "fail")
+            self.assertEqual(sorted(made), ["done", "fail", "idle", "work"])  # 모양마다 한 번만 만든다
+            self.assertEqual(set(asked), {app.win32api.GetSystemMetrics(app.win32con.SM_CXSMICON)})
+            tray.hotkey_on = False
+            with mock.patch.object(app.win32gui, "PostQuitMessage"):
+                tray.on_destroy(1, 0, 0, 0)
+            self.assertEqual(sorted(call[0][0] for call in windll.user32.DestroyIcon.call_args_list),
+                             ["icon-done", "icon-fail", "icon-idle", "icon-work"])
 
 
 class MenuTest(unittest.TestCase):
