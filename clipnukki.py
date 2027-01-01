@@ -128,16 +128,11 @@ EN = {
     "set_quality": "Model",
     "name_lite": "Standard",
     "name_general": "High quality",
-    "h_speed": "Speed",
-    "h_quality": "Result",
-    "h_download": "Download",
-    "h_memory": "Memory",
-    "h_status": "Status",
     "speed_lite": "Faster",
     "speed_general": "Slower",
-    "q_lite": "Good",
-    "q_general": "Best",
-    "mem": "About {gb} GB",
+    "q_lite": "Good results",
+    "q_general": "Best results",
+    "mem": "Uses about {gb} GB of memory",
     "hint": "Standard is enough to start. If fine edges such as hair look rough, switch to High quality.",
     "low_mem": "This PC has {have} GB of memory, so {model} may be very slow or fail. Close other apps first.",
     "how": "How to use",
@@ -268,16 +263,11 @@ KO = {
     "set_quality": "모델",
     "name_lite": "기본",
     "name_general": "고품질",
-    "h_speed": "속도",
-    "h_quality": "결과 품질",
-    "h_download": "내려받기",
-    "h_memory": "필요 메모리",
-    "h_status": "상태",
     "speed_lite": "빠름",
     "speed_general": "느림",
-    "q_lite": "보통",
-    "q_general": "가장 좋음",
-    "mem": "약 {gb}GB",
+    "q_lite": "보통 품질",
+    "q_general": "최고 품질",
+    "mem": "필요 메모리 약 {gb}GB",
     "hint": "처음에는 기본으로 충분합니다. 머리카락처럼 가는 경계가 아쉬우면 고품질로 바꿔 보세요.",
     "low_mem": "이 PC의 메모리는 {have}GB라 {model} 모델이 매우 느리거나 실패할 수 있습니다. 다른 프로그램을 닫고 쓰세요.",
     "how": "쓰는 법",
@@ -1545,9 +1535,6 @@ class SettingsWindow:
     wait_start = 0  # 기다리게 한 클릭의 메시지 시각
     cancel_shown = False  # "지금 받기" 자리에 지금 "취소"가 있는지
     get_time = None  # 그 단추로 받기를 시작한 클릭의 메시지 시각
-    # 표 열: (x, 폭) 96 DPI 기준
-    COLS = {"name": (28, 112), "speed": (148, 70), "quality": (222, 84), "download": (310, 78),
-            "memory": (392, 80), "status": (476, 68)}
 
     @classmethod
     def show(cls, tray):
@@ -1576,6 +1563,7 @@ class SettingsWindow:
                 (win32con.WM_CLOSE, "on_close"), (win32con.WM_CTLCOLORSTATIC, "on_color"),
                 (win32con.WM_VSCROLL, "on_vscroll"), (win32con.WM_MOUSEWHEEL, "on_wheel"),
                 (win32con.WM_HSCROLL, "on_hscroll"), (win32con.WM_KILLFOCUS, "on_killfocus"),
+                (win32con.WM_ACTIVATE, "on_activate"),
                 (0x020E, "on_hwheel"))}  # WM_MOUSEHWHEEL
             win32gui.RegisterClass(wc)
             # 스크롤되는 위쪽 영역. 안의 컨트롤 알림은 창으로 넘긴다.
@@ -1606,6 +1594,9 @@ class SettingsWindow:
         self.font = win32gui.CreateFontIndirect(face)
         face.lfWeight = 700
         self.bold = win32gui.CreateFontIndirect(face)
+        face.lfWeight = 400
+        face.lfHeight = face.lfHeight * 9 // 10
+        self.small = win32gui.CreateFontIndirect(face)
         self.icons = []
         path = icon_file()
         for size, which in ((win32api.GetSystemMetrics(win32con.SM_CXSMICON), 0),
@@ -1654,8 +1645,8 @@ class SettingsWindow:
         self.rows[-1]["items"].append((hwnd, x, dy, w, h))
         return hwnd
 
-    def label(self, text, x, dy, w, h=18, color=None, bold=False, style=0):
-        hwnd = self.add("STATIC", text, 0, x, dy, w, h, style | 0x80, self.bold if bold else None)  # SS_NOPREFIX
+    def label(self, text, x, dy, w, h=18, color=None, bold=False, style=0, font=None):
+        hwnd = self.add("STATIC", text, 0, x, dy, w, h, style | 0x80, self.bold if bold else font)  # SS_NOPREFIX
         if color:
             self.colors[hwnd] = color
         return hwnd
@@ -1682,50 +1673,45 @@ class SettingsWindow:
         self.how2 = self.label("", 28, 42, W - 44)
         self.row("hotkey", 34)
         self.hotkey = self.label("", 40, 6, W - 252)
-        self.choose = self.add("BUTTON", "", self.ID_HOTKEY, W - 204, 0, 90, 28, win32con.BS_PUSHBUTTON | tab | grp)
+        self.choose = self.add("BUTTON", "", self.ID_HOTKEY, W - 106, 0, 90, 28, win32con.BS_PUSHBUTTON | tab | grp)
         self.clear = self.add("BUTTON", tr("hk_clear"), self.ID_NO_HOTKEY, W - 106, 0, 90, 28,
                               win32con.BS_PUSHBUTTON | tab)
-        self.row("hotkey_wait", 34)
-        self.wait = self.label("", 40, 6, W - 56)
         self.row("how3", 44)
         self.label(tr("how3"), 28, 0, W - 44)
         self.label(tr("how_tip"), 28, 22, W - 44, color="gray")
         self.separator()
-        self.row("model", 100)
+        self.row("model", 108)
         self.label(tr("set_quality"), 16, 0, W - 32, bold=True)
-        for col, head in (("speed", "h_speed"), ("quality", "h_quality"), ("download", "h_download"),
-                          ("memory", "h_memory"), ("status", "h_status")):
-            x, w = self.COLS[col]
-            self.label(tr(head), x, 24, w, color="gray")
-        self.radio, self.state = {}, {}
+        self.radio = {}
         for i, (key, cid) in enumerate((("lite", self.ID_LITE), ("general", self.ID_GENERAL))):
-            dy = 46 + i * 26
-            x, w = self.COLS["name"]
-            self.radio[key] = self.add("BUTTON", tr("name_" + key), cid, x, dy - 2, w, 22,
+            dy = 24 + i * 42
+            self.radio[key] = self.add("BUTTON", "", cid, 28, dy, W - 44, 20,  # 글은 상태가 바뀌므로 refresh가 적는다
                                        win32con.BS_AUTORADIOBUTTON | tab | (grp if i == 0 else 0))
-            for col, text in (("speed", tr("speed_" + key)), ("quality", tr("q_" + key)),
-                              ("download", model_size(key)), ("memory", tr("mem", gb=MODELS[key]["mem_gb"]))):
-                x, w = self.COLS[col]
-                self.label(text, x, dy, w)
-            x, w = self.COLS["status"]
-            self.state[key] = self.label("", x, dy, w)
+            self.label(tr("mem", gb=MODELS[key]["mem_gb"]), 46, dy + 20, W - 62, 16, color="gray", font=self.small)
         self.row("hint", 40)
         self.label(tr("hint"), 28, 0, W - 44, 34, color="gray")
         self.row("lowmem", 40)
         self.lowmem = self.label("", 28, 0, W - 44, 34, color="warn")
         self.separator()
-        self.row("general", 150)
-        self.auto = self.add("BUTTON", tr("set_autostart"), self.ID_AUTO, 16, 0, W - 32, 22,
-                             win32con.BS_AUTOCHECKBOX | tab | grp)
-        self.trim = self.add("BUTTON", tr("set_trim"), self.ID_TRIM, 16, 28, W - 32, 22,
-                             win32con.BS_AUTOCHECKBOX | tab | grp)
+        self.row("general", 118)
+        # 배율이 높으면 체크 상자의 글이 상자보다 1.5~4px 아래에 그려진다. 위 맞춤이면 100%와 175% 모두 1px 안이다
+        check = win32con.BS_AUTOCHECKBOX | (win32con.BS_TOP if dpi() > 96 else 0) | tab | grp
+        self.auto = self.add("BUTTON", tr("set_autostart"), self.ID_AUTO, 16, 0, W - 32, 22, check)
+        self.trim = self.add("BUTTON", tr("set_trim"), self.ID_TRIM, 16, 28, W - 32, 22, check)
         self.label(tr("trim_note"), 34, 52, W - 50, color="gray")
-        self.label(tr("set_language"), 16, 86, 100)
+        # 언어와 고급 설정 단추는 한 줄이다. 콤보 상자의 높이는 글꼴이 정하므로 만든 뒤에 재서 나머지를 맞춘다
+        language_name = self.label(tr("set_language"), 16, 82, 100, style=0x200)  # SS_CENTERIMAGE
         self.lang = self.add("COMBOBOX", "", self.ID_LANG, 124, 82, 200, 120,
                              win32con.CBS_DROPDOWNLIST | win32con.WS_VSCROLL | tab | grp)
         for language in LANGUAGE_IDS.values():
             win32gui.SendMessage(self.lang, win32con.CB_ADDSTRING, 0, self.language_label(language))
-        self.advanced = self.add("BUTTON", "", self.ID_ADVANCED, 16, 118, 200, 28, win32con.BS_PUSHBUTTON | tab | grp)
+        _, top, _, bottom = win32gui.GetWindowRect(self.lang)
+        height = (bottom - top) * 96 // dpi() or 23
+        self.rows[-1]["items"] = [(h, x, dy, w, height if h == language_name else old)
+                                  for h, x, dy, w, old in self.rows[-1]["items"]]
+        # 누름 단추는 창보다 1칸 안쪽에 그려져, 위아래로 1칸씩 키워야 콤보 상자와 테두리가 맞는다
+        self.advanced = self.add("BUTTON", "", self.ID_ADVANCED, W - 216, 81, 200, height + 2,
+                                 win32con.BS_PUSHBUTTON | tab | grp)
         self.row("adv", 96)
         self.label(tr("set_location"), 16, 8, W - 32, bold=True)
         self.folder = self.label("", 28, 32, W - 44, 22, style=0x1000 | 0x200 | 0x8000)  # SUNKEN|CENTERIMAGE|ENDELLIPSIS
@@ -1749,9 +1735,8 @@ class SettingsWindow:
             hidden.add("action")
         if not self.lowmem_text():
             hidden.add("lowmem")
-        hidden.add("hotkey" if self.waiting else "hotkey_wait")
         if not SettingsWindow.expanded:
-            hidden.add("adv")
+            hidden.update(("adv", "about"))
         return hidden
 
     def text_height(self, hwnd, w):
@@ -1771,7 +1756,15 @@ class SettingsWindow:
         self.last_layout = (hidden, progress_on)
         # 글 길이가 언어마다 다른 줄은 실제 글자 높이에 맞춘다
         for row in self.rows:
-            if row["name"] in ("hint", "lowmem"):
+            if row["name"] == "hotkey":
+                # "정하기"는 오른쪽 끝, "바꾸기"는 "지우기" 왼쪽. 기다리는 동안의 "취소"는 누른 단추가 있던 자리다
+                button_x = self.WIDTH - (204 if "hotkey" in config else 106)
+                w = button_x - 48
+                th = max(18, self.text_height(self.hotkey, w))
+                row["items"] = [(self.hotkey, 40, max(0, (28 - th) // 2 + 1), w, th),
+                                (self.choose, button_x, 0, 90, 28), row["items"][2]]
+                row["height"] = max(34, th + 8)
+            elif row["name"] in ("hint", "lowmem"):
                 hwnd, x, dy, w, h = row["items"][0]
                 th = max(18, self.text_height(hwnd, w))
                 row["items"][0] = (hwnd, x, dy, w, th)
@@ -1808,7 +1801,7 @@ class SettingsWindow:
         for row in self.rows:
             show = row["name"] not in hidden
             for hwnd, x, dy, w, h in row["items"]:
-                on = show and (hwnd != self.progress or progress_on) and (hwnd != self.clear or "hotkey" in config)
+                on = show and (hwnd != self.progress or progress_on) and (hwnd != self.clear or "hotkey" in config and not self.waiting)
                 if show:
                     x_px, w_px = scale(x) - self.hscroll, scale(w)
                     if row["pinned"]:
@@ -1945,7 +1938,9 @@ class SettingsWindow:
         states = {k: model_status(k, read=k == key) for k in MODELS}  # 고른 모델만 열어 본다
         for k, (st, percent) in states.items():
             win32gui.SendMessage(self.radio[k], win32con.BM_SETCHECK, int(key == k), 0)
-            self.set_text(self.state[k], tr("st_busy", percent=percent) if st == "busy" else tr("st_" + st))
+            state = tr("st_busy", percent=percent) if st == "busy" else tr("st_" + st)
+            self.set_text(self.radio[k], " · ".join(
+                (tr("name_" + k), tr("speed_" + k), tr("q_" + k), model_size(k), state)))
         status, percent = states[key]
         text, tone = self.status_text(key, status, percent)
         downloading = next(iter(list(_downloading)), None)
@@ -1972,11 +1967,14 @@ class SettingsWindow:
         working = self.tray.hotkey_on
         particle = "을" if key_name[-1:] in "LMNR013678" else "를"  # 읽었을 때 받침으로 끝나는 글자와 숫자
         self.set_text(self.how2, tr("how2_key" if working else "how2", keys=key_name, particle=particle))
-        self.colors[self.hotkey] = "warn" if hotkey and not working else "status"
-        self.set_text(self.hotkey, tr(("hk_set" if working else "hk_off") if hotkey else "hk_unset", keys=key_name))
-        self.set_text(self.choose, tr("hk_change" if hotkey else "hk_choose"))
-        self.colors[self.wait] = "status" if self.waiting == "hk_press" else "warn"
-        self.set_text(self.wait, tr(self.waiting or "hk_press"))
+        if self.waiting:  # 단축키 줄이 안내로 바뀌고 단추는 "취소"가 된다
+            line, tone, button = tr(self.waiting), "status" if self.waiting == "hk_press" else "warn", "b_cancel"
+        else:
+            line = tr(("hk_set" if working else "hk_off") if hotkey else "hk_unset", keys=key_name)
+            tone, button = "warn" if hotkey and not working else "status", "hk_change" if hotkey else "hk_choose"
+        self.colors[self.hotkey] = tone
+        self.set_text(self.hotkey, line)
+        self.set_text(self.choose, tr(button))
         self.set_text(self.lowmem, self.lowmem_text())
         self.set_text(self.advanced, tr("adv_hide" if SettingsWindow.expanded else "adv_show"))
         self.set_text(self.folder, models_dir())
@@ -1989,7 +1987,8 @@ class SettingsWindow:
         win32gui.SendMessage(self.trim, win32con.BM_SETCHECK, int("trim" in config), 0)
         win32gui.SendMessage(self.lang, win32con.CB_SETCURSEL, list(LANGUAGE_IDS.values()).index(config["language"]), 0)
         hidden = self.visible_rows(status)
-        layout = (tuple(sorted(hidden)), self.cancel_shown, win32gui.GetWindowText(self.lowmem), bool(hotkey))
+        layout = (tuple(sorted(hidden)), self.cancel_shown, win32gui.GetWindowText(self.lowmem), bool(hotkey),
+                  self.waiting, line)
         if layout != self.layout_key:
             self.layout_key = layout
             self.place(hidden, self.cancel_shown)
@@ -2033,10 +2032,14 @@ class SettingsWindow:
         elif cid == self.ID_ADVANCED:
             SettingsWindow.expanded = not SettingsWindow.expanded
         elif cid == self.ID_HOTKEY:
-            # 버튼이 숨으므로 창이 직접 초점을 받는다. 창이 초점을 잃으면 on_killfocus가 취소한다.
-            win32gui.SetFocus(self.hwnd)
-            self.waiting = "hk_press"
-            self.wait_start = windll.user32.GetMessageTime()
+            if not self.waiting:
+                # 창이 직접 초점을 받는다. 창이 초점을 잃으면 on_killfocus가 취소한다.
+                win32gui.SetFocus(self.hwnd)
+                self.waiting = "hk_press"
+                self.wait_start = windll.user32.GetMessageTime()
+            # "정하기"를 더블클릭하면 두 번째 누름이 "취소"에 들어온다. 그것은 취소로 보지 않는다.
+            elif windll.user32.GetMessageTime() - self.wait_start & 0xFFFFFFFF > windll.user32.GetDoubleClickTime():
+                self.stop_waiting()
         elif cid == self.ID_NO_HOTKEY:
             if self.saved(self.tray.set_hotkey, None):
                 self.say(tr("n_language"))
@@ -2088,9 +2091,8 @@ class SettingsWindow:
             return False
         if msg.message in (win32con.WM_LBUTTONDOWN, win32con.WM_RBUTTONDOWN, win32con.WM_MBUTTONDOWN,
                            win32con.WM_NCLBUTTONDOWN, win32con.WM_NCRBUTTONDOWN):
-            # "정하기"를 더블클릭하면 두 번째 누름이 버튼이 숨은 자리에 들어온다. 그것은 취소로 보지 않는다.
-            if msg.message != win32con.WM_LBUTTONDOWN or \
-                    msg.time - self.wait_start & 0xFFFFFFFF > windll.user32.GetDoubleClickTime():
+            # "취소" 단추를 왼쪽으로 누른 것은 on_command가 맡는다. 여기서 끝내면 그 클릭이 다시 기다리게 한다.
+            if msg.message != win32con.WM_LBUTTONDOWN or msg.hWnd != self.choose:
                 self.stop_waiting()
             return False
         if not win32con.WM_KEYFIRST <= msg.message <= win32con.WM_KEYLAST:
@@ -2131,10 +2133,17 @@ class SettingsWindow:
         win32gui.SetFocus(self.choose)
 
     def on_killfocus(self, hwnd, msg, wparam, lparam):
-        if self.waiting:
+        if self.waiting and wparam != self.choose:  # "취소"를 누르는 중이면 on_command가 끝낸다
             self.waiting = None
             self.refresh()
         return 0
+
+    def on_activate(self, hwnd, msg, wparam, lparam):
+        # 초점이 "취소" 단추에 있을 때 다른 창으로 가면 on_killfocus가 오지 않는다
+        if self.waiting and win32api.LOWORD(wparam) == win32con.WA_INACTIVE:
+            self.waiting = None
+            self.refresh()
+        return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
     def saved(self, func, *args):
         """설정 저장. 실패하면 알리고 False(설정 파일과 실행 중 값 모두 이전 그대로, refresh가 화면을 되돌림)."""
@@ -2241,6 +2250,7 @@ class SettingsWindow:
         SettingsWindow.panes.pop(self.pane, None)
         windll.gdi32.DeleteObject(int(self.font))
         windll.gdi32.DeleteObject(int(self.bold))
+        windll.gdi32.DeleteObject(int(self.small))
         for icon in self.icons:
             if icon:
                 win32gui.DestroyIcon(icon)

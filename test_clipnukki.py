@@ -249,9 +249,9 @@ class ModelFileTest(ModelsTestCase):
 
     def test_settings_open_only_the_chosen_model_once(self):
         window = app.SettingsWindow.__new__(app.SettingsWindow)
-        window.radio, window.state = {"lite": 1, "general": 2}, {"lite": 3, "general": 4}
+        window.radio = {"lite": 1, "general": 2}
         for hwnd, name in enumerate(("status", "get", "progress", "lowmem", "advanced", "folder", "reset", "change",
-                                     "auto", "lang", "how2", "hotkey", "choose", "wait", "trim"), 5):
+                                     "auto", "lang", "how2", "hotkey", "choose", "trim"), 5):
             setattr(window, name, hwnd)
         window.tray = mock.Mock(hotkey_on=False)
         window.colors, window.layout_key, window.place = {}, None, mock.Mock()
@@ -278,7 +278,7 @@ class ModelFileTest(ModelsTestCase):
                         locked[:] = [True] * (state == "st_unread")
                         window.refresh()
                         self.assertEqual((opened, sorted(seen)), ([key], ["general", "lite"]))
-                        self.assertEqual((texts[window.state[key]], texts[window.state[other]]),
+                        self.assertEqual(tuple(texts[window.radio[k]].split(" · ")[-1] for k in (key, other)),
                                          (app.tr(state), app.tr("st_have")))
 
     def test_full_disk_mentions_kept_files(self):
@@ -971,9 +971,9 @@ class CancelTest(ModelsTestCase):
         self.write(self.old, "lite", b"lite-model")
         os.remove(os.path.join(self.old, "general"))
         window = app.SettingsWindow.__new__(app.SettingsWindow)
-        window.radio, window.state = {"lite": 1, "general": 2}, {"lite": 3, "general": 4}
+        window.radio = {"lite": 1, "general": 2}
         for hwnd, name in enumerate(("status", "get", "progress", "lowmem", "advanced", "folder", "reset", "change",
-                                     "auto", "lang", "how2", "hotkey", "choose", "wait", "trim"), 5):
+                                     "auto", "lang", "how2", "hotkey", "choose", "trim"), 5):
             setattr(window, name, hwnd)
         window.hwnd, window.tray = 99, mock.Mock(hotkey_on=False)
         window.colors, window.layout_key, window.place = {}, None, mock.Mock()
@@ -1010,6 +1010,73 @@ class CancelTest(ModelsTestCase):
                 window.on_command(99, 0, window.ID_GET, 0)
                 self.assertTrue(app._cancel.is_set())
         app._busy.release()  # 가짜 스레드라 받기가 잠근 것을 여기서 푼다
+
+
+class SettingsLayoutTest(unittest.TestCase):
+    """진짜 설정 창을 화면에 띄우지 않은 채 만들어 컨트롤의 자리와 글을 본다."""
+
+    def setUp(self):
+        real = app.win32gui.ShowWindow
+
+        def show(hwnd, how):
+            if app.win32gui.GetClassName(hwnd) != app.SettingsWindow.CLASS:  # 창 자체는 보이지 않게 둔다
+                real(hwnd, how)
+        for patch in (mock.patch.dict(app.config, {"language": "en", "model": "lite"}, clear=True),
+                      mock.patch.object(app.win32gui, "ShowWindow", show), mock.patch.object(app, "to_front"),
+                      mock.patch.object(app, "autostart_enabled", return_value=False),
+                      mock.patch.object(app, "total_memory_gb", return_value=64),
+                      mock.patch.object(app, "model_status", lambda k, read=True: ("have" if k == "lite" else "missing", 0)),
+                      mock.patch.object(app.SettingsWindow, "expanded", False),
+                      mock.patch.object(app.SettingsWindow, "current", None)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def open(self):
+        window = app.SettingsWindow(mock.Mock(hotkey_on="hotkey" in app.config))
+        self.addCleanup(app.win32gui.DestroyWindow, window.hwnd)
+        return window
+
+    def texts(self, window):
+        found = []
+        app.win32gui.EnumChildWindows(window.hwnd, lambda hwnd, _: found.append(
+            (app.win32gui.GetWindowText(hwnd), self.visible(hwnd))), None)
+        return found
+
+    def visible(self, hwnd):
+        return bool(app.win32gui.GetWindowLong(hwnd, app.win32con.GWL_STYLE) & app.win32con.WS_VISIBLE)
+
+    def rect(self, hwnd):
+        return app.win32gui.GetWindowRect(hwnd)
+
+    def test_one_line_per_model_and_one_line_for_language_and_advanced(self):
+        window = self.open()
+        shown = [text for text, visible in self.texts(window) if visible]
+        self.assertIn("Standard · Faster · Good results · 214 MiB · Downloaded", shown)
+        self.assertIn("High quality · Slower · Best results · 928 MiB · Not yet", shown)
+        self.assertIn("Uses about 7 GB of memory", shown)
+        for header in ("Speed", "Result", "Download", "Memory", "Status"):
+            self.assertNotIn(header, shown)
+        language, button = self.rect(window.lang), self.rect(window.advanced)
+        self.assertLessEqual(abs((language[1] + language[3]) - (button[1] + button[3])), 2)
+        self.assertGreater(button[0], language[2])
+        self.assertEqual(any(text.startswith("©") for text in shown), False)
+        window.on_command(window.hwnd, 0, window.ID_ADVANCED, 0)
+        shown = [text for text, visible in self.texts(window) if visible]
+        self.assertTrue(any(text.startswith("©") for text in shown))
+
+    def test_cancel_takes_the_place_of_the_button_that_was_pressed(self):
+        for hotkey, label in ((None, "Set"), (6 << 8 | ord("N"), "Change")):
+            with self.subTest(label), mock.patch.dict(app.config, {"hotkey": hotkey} if hotkey else {}):
+                window = self.open()
+                right = self.rect(window.clear)[2]
+                before = self.rect(window.choose)
+                self.assertEqual(app.win32gui.GetWindowText(window.choose), label)
+                self.assertEqual(before[2] == right, hotkey is None)  # "정하기"는 오른쪽 끝
+                window.waiting = "hk_press"
+                window.refresh()
+                self.assertEqual((app.win32gui.GetWindowText(window.choose), self.visible(window.choose),
+                                  self.visible(window.clear)), ("Cancel", True, False))
+                self.assertEqual(self.rect(window.choose), before)
 
 
 class FakeTimer:
@@ -1251,9 +1318,9 @@ class HotkeyTest(unittest.TestCase):
         window.hwnd, window.choose, window.tray = 2, 3, self.tray
         window.refresh, window.say, window.message = mock.Mock(), mock.Mock(), mock.Mock()
 
-    def press(self, *held, key, message=app.win32con.WM_KEYDOWN, repeated=0, after=1000):
+    def press(self, *held, key, message=app.win32con.WM_KEYDOWN, repeated=0, after=1000, on=2):
         self.keys = set(held)
-        return self.window.take_message(mock.Mock(message=message, wParam=key, lParam=repeated << 30, hWnd=2,
+        return self.window.take_message(mock.Mock(message=message, wParam=key, lParam=repeated << 30, hWnd=on,
                                                   time=after - 100 & 0xFFFFFFFF))
 
     def wait(self):
@@ -1318,12 +1385,35 @@ class HotkeyTest(unittest.TestCase):
             with self.subTest(name):
                 self.wait()
                 self.assertTrue(self.press(key=con.VK_RETURN, repeated=1))  # "정하기"를 누른 엔터가 되풀이된 것
-                self.assertFalse(self.press(key=0, message=con.WM_LBUTTONDOWN, after=50))  # "정하기"를 더블클릭했다
+                # "정하기"를 더블클릭하면 두 번째 누름이 그 자리의 "취소"에 들어온다
+                self.assertFalse(self.press(key=0, message=con.WM_LBUTTONDOWN, after=50, on=3))
+                self.window.on_killfocus(2, 0, 3, 0)
+                self.windll.user32.GetMessageTime.return_value = -50
+                self.window.on_command(2, 0, self.window.ID_HOTKEY, 0)
+                self.windll.user32.GetMessageTime.return_value = -100
                 self.assertEqual(self.window.waiting, "hk_press")
                 end()
                 self.assertIsNone(self.window.waiting)
                 self.assertFalse(self.press(key=con.VK_TAB))  # 끝난 뒤의 Tab은 원래대로 이동한다
         self.assertEqual((self.registered, self.save.called), ({}, False))
+
+    def test_cancel_button_and_leaving_the_window_end_the_waiting(self):
+        con = app.win32con
+        for name, end in (("cancel", lambda: self.click_cancel()),
+                          ("other window", lambda: self.window.on_activate(2, con.WM_ACTIVATE, con.WA_INACTIVE, 0))):
+            with self.subTest(name), mock.patch.object(app.win32gui, "DefWindowProc", return_value=0):
+                self.wait()
+                end()
+                self.assertIsNone(self.window.waiting)
+        self.assertEqual((self.registered, self.save.called), ({}, False))
+
+    def click_cancel(self):
+        self.assertFalse(self.press(key=0, message=app.win32con.WM_LBUTTONDOWN, on=3))
+        self.window.on_killfocus(2, 0, 3, 0)  # 단추가 초점을 가져간다
+        self.assertEqual(self.window.waiting, "hk_press")
+        self.windll.user32.GetMessageTime.return_value = 900
+        self.window.on_command(2, 0, self.window.ID_HOTKEY, 0)
+        self.windll.user32.GetMessageTime.return_value = -100
 
     def test_key_does_the_same_as_a_double_click(self):
         self.tray.run_job = mock.Mock()
