@@ -1544,15 +1544,9 @@ def draw_check(hdc, rect, theme, box, indent, text, radio, checked, item_state, 
     box_top = top + (bottom - top - box) // 2
     place = (left, box_top, left + box, box_top + box)
     disabled, pressed, hot = item_state & 0x4, item_state & 0x1, item_state & 0x40  # CDIS_*
-    if theme:
-        state = (4 if disabled else 3 if pressed else 2 if hot else 1) + (4 if checked else 0)
-        ctypes.WinDLL("uxtheme").DrawThemeBackground(wintypes.HANDLE(theme), wintypes.HDC(hdc), 2 if radio else 3,
-                                                     state, ctypes.byref(wintypes.RECT(*place)), None)
-    else:
-        win32gui.DrawFrameControl(hdc, place, win32con.DFC_BUTTON,
-                                  (win32con.DFCS_BUTTONRADIO if radio else win32con.DFCS_BUTTONCHECK)
-                                  | (win32con.DFCS_CHECKED if checked else 0)
-                                  | (win32con.DFCS_INACTIVE if disabled else 0))
+    state = (4 if disabled else 3 if pressed else 2 if hot else 1) + (4 if checked else 0)
+    ctypes.WinDLL("uxtheme").DrawThemeBackground(wintypes.HANDLE(theme), wintypes.HDC(hdc), 2 if radio else 3,
+                                                 state, ctypes.byref(wintypes.RECT(*place)), None)
     text_top = int(box_top + box / 2 - glyph_middle(hdc, text))  # 반 픽셀은 올린다(150%에서 한글이 내려앉지 않게)
     win32gui.SetBkMode(hdc, win32con.TRANSPARENT)
     win32gui.SetTextColor(hdc, win32api.GetSysColor(win32con.COLOR_GRAYTEXT if disabled else win32con.COLOR_WINDOWTEXT))
@@ -2094,10 +2088,11 @@ class SettingsWindow:
         uxtheme = ctypes.WinDLL("uxtheme")
         uxtheme.OpenThemeData.restype = wintypes.HANDLE
         theme = uxtheme.OpenThemeData(wintypes.HWND(control), "BUTTON")
-        size = wintypes.SIZE(scale(13), scale(13))
-        if theme:
-            uxtheme.GetThemePartSize(wintypes.HANDLE(theme), wintypes.HDC(notice.hdc), 2 if radio else 3, 1, None,
-                                     2, ctypes.byref(size))  # TS_DRAW
+        if not theme:
+            return 0  # Windows가 그린다
+        size = wintypes.SIZE()
+        uxtheme.GetThemePartSize(wintypes.HANDLE(theme), wintypes.HDC(notice.hdc), 2 if radio else 3, 1, None,
+                                 2, ctypes.byref(size))  # TS_DRAW
         old = win32gui.SelectObject(notice.hdc, win32gui.SendMessage(control, win32con.WM_GETFONT, 0, 0))
         x = win32gui.ScreenToClient(self.pane, win32gui.GetWindowRect(control)[:2])[0] + self.hscroll
         x96 = round(x * 96 / dpi())
@@ -2108,8 +2103,7 @@ class SettingsWindow:
                        notice.state & 0x10 and not win32gui.SendMessage(control, 0x0129, 0, 0) & 1)  # 초점 표시를 감춘 때는 뺀다
         finally:
             win32gui.SelectObject(notice.hdc, old)
-            if theme:
-                uxtheme.CloseThemeData(wintypes.HANDLE(theme))
+            uxtheme.CloseThemeData(wintypes.HANDLE(theme))
         return 4  # CDRF_SKIPDEFAULT
 
     def on_color(self, hwnd, msg, wparam, lparam):
@@ -2136,13 +2130,14 @@ class SettingsWindow:
         return win32gui.MessageBox(self.hwnd, text, tr("set_title"), buttons)
 
     def again(self, row, when):
-        """그 줄의 단추가 방금 일했는지. 일하면 그 자리에 다른 단추가 나타나서, 바로 이어진 누름은 버린다."""
+        """그 줄의 단추가 방금 일했는지. 일하면 그 자리에 다른 단추가 오므로, 바로 이어진 누름은 버린다."""
         return bool(self.clicked) and self.clicked[0] == row and (
             when - self.clicked[1] & 0xFFFFFFFF <= windll.user32.GetDoubleClickTime())
 
     def on_command(self, hwnd, msg, wparam, lparam):
         cid, code = win32api.LOWORD(wparam), win32api.HIWORD(wparam)
-        row = {self.ID_HOTKEY: "hotkey", self.ID_NO_HOTKEY: "hotkey", self.ID_GET: "action"}.get(cid)
+        row = {self.ID_HOTKEY: "hotkey", self.ID_NO_HOTKEY: "hotkey", self.ID_GET: "action",
+               self.ID_LITE: "model", self.ID_GENERAL: "model"}.get(cid)
         if row:
             self.clicked = row, windll.user32.GetMessageTime()
         if cid in (self.ID_LITE, self.ID_GENERAL):
@@ -2214,8 +2209,9 @@ class SettingsWindow:
         key = msg.message == win32con.WM_KEYDOWN and msg.wParam in (win32con.VK_RETURN, win32con.VK_SPACE)
         if key and msg.lParam & 1 << 30:  # 누르고 있어 되풀이된 것. 엔터는 올 때마다 단추를 눌러 막 시작한 받기를 취소한다.
             return True
-        if key and not self.waiting or msg.message in (win32con.WM_LBUTTONDOWN, win32con.WM_LBUTTONDBLCLK):
-            row = {self.choose: "hotkey", self.clear: "hotkey", self.get: "action"}.get(msg.hWnd)
+        if key or msg.message in (win32con.WM_LBUTTONDOWN, win32con.WM_LBUTTONDBLCLK):
+            row = {self.choose: "hotkey", self.clear: "hotkey", self.get: "action",
+                   **{radio: "model" for radio in self.radio.values()}}.get(msg.hWnd)
             if row and self.again(row, msg.time):
                 return True
         if not self.waiting:

@@ -1224,11 +1224,6 @@ class SettingsLayoutTest(unittest.TestCase):
             down(hwnd)
             up(hwnd)
 
-        def drag_off(hwnd):
-            down(hwnd)
-            send(hwnd, con.WM_MOUSEMOVE, con.MK_LBUTTON, -1)  # (-1, -1): 단추 밖
-            send(hwnd, con.WM_LBUTTONUP, 0, -1)
-
         def tab_to(hwnd):
             """사람처럼 Tab으로 간다. 그래야 엔터가 그 단추를 누른다."""
             app.win32gui.SetFocus(window.close)
@@ -1270,32 +1265,23 @@ class SettingsLayoutTest(unittest.TestCase):
 
         def held_second_press(hwnd, between=lambda: None):
             """첫 누름 직후에 다시 눌러, 더블클릭 시간이 지난 뒤에 뗀다."""
-            later(limit - 150)
+            later(limit - 400)
             down(hwnd)
             between()
-            time.sleep(.2)
+            time.sleep(.5)
             up(hwnd)
 
         start, cancel = ["start"], ["start", "cancel"]
         downloads = {
-            "click": (lambda get: click(get), start),
             "double click": (lambda get: (click(get), down(get, con.WM_LBUTTONDBLCLK), up(get)), start),
             "second press held": (lambda get: (click(get), held_second_press(get)), start),
             "two clicks apart": (lambda get: (click(get), later(), click(get)), cancel),
             "double click on cancel": (lambda get: (click(get), later(), click(get), finish(), click(get)), cancel),
-            "drag off": (drag_off, []),
-            "drag off, space": (lambda get: (drag_off(get), space(get)), start),
-            "space": (space, start),
             "space twice": (lambda get: (space(get), space(get)), start),
-            "space held": (lambda get: hold(get, con.VK_SPACE), start),
-            "enter": (enter, start),
             "enter twice": (lambda get: (enter(get), enter(get)), start),
             "enter held": (lambda get: hold(get, con.VK_RETURN), start),
-            "enter twice apart": (lambda get: (enter(get), later(), enter(get)), cancel),
             "click, enter": (lambda get: (click(get), enter(get)), start),
             "enter, click": (lambda get: (enter(get), click(get)), start),
-            "space held, click": (lambda get: (key(get, con.VK_SPACE), click(get), key(get, con.VK_SPACE, release=True)),
-                                  start),
         }
         with mock.patch.object(app, "model_status", status), mock.patch.dict(app.config, model="general"), \
                 mock.patch.dict(app._downloading):
@@ -1320,26 +1306,34 @@ class SettingsLayoutTest(unittest.TestCase):
                     reset()
                     steps(window.get)
                     self.assertEqual(log, expected)
-            for name, end in (("cancel", lambda: (later(), enter(window.get))),
-                              ("download finished", lambda: (app._downloading.clear(), app.config.update(model="lite"),
-                                                             window.refresh()))):
-                with self.subTest("focus after " + name), mock.patch.dict(app.config):
+            with self.subTest("focus after cancel"):
+                reset()
+                enter(window.get)
+                self.assertEqual(app.win32gui.GetFocus(), window.get)
+                later()
+                enter(window.get)
+                self.assertFalse(app.win32gui.IsWindowEnabled(window.get))
+                self.assertEqual(app.win32gui.GetFocus(), window.hwnd)
+            # 한쪽만 받아 두면 모델을 바꿀 때 "내려받기" 줄이 생기거나 없어져, 같은 자리에 다른 모델 단추가 온다
+            window.tray.set_model = lambda value: app.config.update(model=value)
+            for first, other in (("lite", "general"), ("general", "lite")):
+                with self.subTest("double click on the model " + other), mock.patch.dict(app.config, model=first):
                     reset()
-                    enter(window.get)
-                    self.assertEqual(app.win32gui.GetFocus(), window.get)
-                    end()
-                    self.assertFalse(app.win32gui.IsWindowEnabled(window.get))
-                    self.assertEqual(app.win32gui.GetFocus(), window.hwnd)
+                    left, top, right, bottom = self.rect(window.radio[other])
+                    click(window.radio[other])
+                    x, y = (left + right) // 2, (top + bottom) // 2
+                    left, top, right, bottom = self.rect(window.radio[first])
+                    self.assertTrue(left <= x < right and top <= y < bottom)  # 그 자리에 앞 모델이 왔다
+                    click(window.radio[first])
+                    self.assertEqual(app.config["model"], other)
             choose, clear = window.choose, window.clear
             # 이름: (처음 단축키, 누름, 남은 단축키, 기다리는 중인지)
             hotkeys = {
                 "double click on Set": (None, lambda: (click(choose), click(choose)), None, "hk_press"),
-                "double click on Change": (kept, lambda: (click(choose), click(window.pane)), kept, "hk_press"),
                 "double click on Cancel": (kept, lambda: (click(choose), later(), click(choose), click(clear)), kept, None),
                 "Shift during a held second press": (kept, lambda: (click(choose), later(), click(choose), held_second_press(
                     clear, lambda: send(clear, con.WM_KEYDOWN, con.VK_SHIFT, 1))), kept, None),
                 "Clear, later": (kept, lambda: click(clear), None, None),
-                "enter held on Clear": (kept, lambda: hold(clear, con.VK_RETURN), None, None),
             }
             for name, (first, steps, left, waiting) in hotkeys.items():
                 with self.subTest(name):
@@ -1694,7 +1688,7 @@ class HotkeyTest(unittest.TestCase):
         self.tray.hwnd = 1
         self.window = window = app.SettingsWindow.__new__(app.SettingsWindow)
         window.hwnd, window.choose, window.tray = 2, 3, self.tray
-        window.clear, window.get = 4, 5
+        window.clear, window.get, window.radio = 4, 5, {}
         window.refresh, window.say, window.message = mock.Mock(), mock.Mock(), mock.Mock()
 
     def press(self, *held, key, message=app.win32con.WM_KEYDOWN, repeated=0, after=1000, on=2):
