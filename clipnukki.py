@@ -778,11 +778,9 @@ def _download(key, m, dest, progress):
             raise DownloadError(tr("s_fail_server", model=tr("name_" + key)), "server") from e
         except OSError as e:
             log(f"download failed: {e!r}")
-            stop_if_cancelled()  # 멈춘 연결을 취소했는데 시간 초과가 먼저 온 경우
             if disk_error(e):
                 raise DownloadError(tr(disk_text("disk_full"), need=size), "disk") from e
             raise DownloadError(tr("download_failed"), "net") from e
-        stop_if_cancelled()
         if done != m["bytes"]:  # 연결이 끊겨 덜 받은 경우. 손상이 아니라 네트워크 문제로 안내한다
             log(f"download incomplete: {done} of {m['bytes']} bytes")
             raise DownloadError(tr("download_failed"), "net")
@@ -1398,9 +1396,8 @@ def draw_icon(s, state="idle"):
                             fill=white if (i + j) % 2 == 0 else (150, 164, 190, 255))
     rounded = Image.new("L", (u, u), 0)
     ImageDraw.Draw(rounded).rounded_rectangle([0, 0, u - 1, u - 1], .2 * u, fill=255)
-    out = Image.new("RGBA", (u, u), (0, 0, 0, 0))
-    out.paste(im, (0, 0), rounded)
-    return out.resize((s, s), Image.Resampling.LANCZOS)
+    im.putalpha(rounded)
+    return im.resize((s, s), Image.Resampling.LANCZOS)
 
 
 def make_icon(path):
