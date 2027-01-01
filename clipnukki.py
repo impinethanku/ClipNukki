@@ -2049,8 +2049,10 @@ class SettingsWindow:
             self.set_text(self.get, tr("b_retry"))
         else:
             self.set_text(self.get, tr("b_get", size=model_size(key)))
-        win32gui.EnableWindow(self.get, not _cancel.is_set() if self.cancel_shown else
-                              not _moving.is_set() and status != "have")
+        enabled = not _cancel.is_set() if self.cancel_shown else not _moving.is_set() and status != "have"
+        if not enabled and win32gui.GetFocus() == self.get:  # 초점이 있는 단추를 잠그면 키보드가 아무 데도 안 간다
+            win32gui.SetFocus(self.hwnd)
+        win32gui.EnableWindow(self.get, enabled)
         win32gui.SendMessage(self.progress, 0x0402, done, 0)  # PBM_SETPOS
         hotkey = config.get("hotkey")
         key_name = hotkey_text(hotkey) if hotkey else ""

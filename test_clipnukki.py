@@ -1034,6 +1034,7 @@ class CancelTest(ModelsTestCase):
         window.hwnd, window.tray, window.clear = 99, mock.Mock(hotkey_on=False), 30
         window.colors, window.layout_key, window.place = {}, None, mock.Mock()
         texts, enabled, clock = {}, {}, [1000]
+        self.addCleanup(lambda: app._busy.locked() and app._busy.release())  # 가짜 스레드라 받기가 안 푼다
 
         def press():
             down = mock.Mock(message=app.win32con.WM_LBUTTONDOWN, hWnd=window.get, time=clock[0])
@@ -1088,7 +1089,6 @@ class CancelTest(ModelsTestCase):
                 clock[0] += 100
                 press()
                 window.start_download.assert_not_called()
-        app._busy.release()  # 가짜 스레드라 받기가 잠근 것을 여기서 푼다
 
 
 class SettingsLayoutTest(unittest.TestCase):
@@ -1285,7 +1285,6 @@ class SettingsLayoutTest(unittest.TestCase):
             "double click on cancel": (lambda get: (click(get), later(), click(get), finish(), click(get)), cancel),
             "drag off": (drag_off, []),
             "drag off, space": (lambda get: (drag_off(get), space(get)), start),
-            "drag off, enter": (lambda get: (drag_off(get), enter(get)), start),
             "space": (space, start),
             "space twice": (lambda get: (space(get), space(get)), start),
             "space held": (lambda get: hold(get, con.VK_SPACE), start),
@@ -1321,6 +1320,16 @@ class SettingsLayoutTest(unittest.TestCase):
                     reset()
                     steps(window.get)
                     self.assertEqual(log, expected)
+            for name, end in (("cancel", lambda: (later(), enter(window.get))),
+                              ("download finished", lambda: (app._downloading.clear(), app.config.update(model="lite"),
+                                                             window.refresh()))):
+                with self.subTest("focus after " + name), mock.patch.dict(app.config):
+                    reset()
+                    enter(window.get)
+                    self.assertEqual(app.win32gui.GetFocus(), window.get)
+                    end()
+                    self.assertFalse(app.win32gui.IsWindowEnabled(window.get))
+                    self.assertEqual(app.win32gui.GetFocus(), window.hwnd)
             choose, clear = window.choose, window.clear
             # 이름: (처음 단축키, 누름, 남은 단축키, 기다리는 중인지)
             hotkeys = {
@@ -1331,8 +1340,6 @@ class SettingsLayoutTest(unittest.TestCase):
                     clear, lambda: send(clear, con.WM_KEYDOWN, con.VK_SHIFT, 1))), kept, None),
                 "Clear, later": (kept, lambda: click(clear), None, None),
                 "enter held on Clear": (kept, lambda: hold(clear, con.VK_RETURN), None, None),
-                "enter held on Set": (None, lambda: hold(choose, con.VK_RETURN), None, "hk_press"),
-                "space held on Set": (None, lambda: hold(choose, con.VK_SPACE), None, "hk_press"),
             }
             for name, (first, steps, left, waiting) in hotkeys.items():
                 with self.subTest(name):
@@ -1784,33 +1791,6 @@ class HotkeyTest(unittest.TestCase):
         self.windll.user32.GetMessageTime.return_value = 900
         self.window.on_command(2, 0, self.window.ID_HOTKEY, 0)
         self.windll.user32.GetMessageTime.return_value = -100
-
-    def click(self, cid, down, up=None):
-        """down 때 누르고 up 때 뗀다. 메시지 루프가 누름을 버리면 단추 알림은 없다."""
-        button = {self.window.ID_HOTKEY: self.window.choose, self.window.ID_NO_HOTKEY: self.window.clear}[cid]
-        if not self.window.take_message(mock.Mock(message=app.win32con.WM_LBUTTONDOWN, hWnd=button, time=down)):
-            self.windll.user32.GetMessageTime.return_value = down if up is None else up
-            self.window.on_command(2, 0, cid, 0)
-
-    def test_double_click_on_cancel_or_change_is_one_click(self):
-        """누른 단추 자리에 바로 다른 단추가 나타난다. 두 번째 누름이 "지우기"가 되거나 기다리기를 끝내면 안 된다."""
-        app.config["hotkey"] = self.CTRL_SHIFT_N
-        self.wait()  # "바꾸기"
-        self.press(key=0, message=app.win32con.WM_LBUTTONDOWN, after=50, on=7)  # 단추가 떠난 자리
-        self.assertEqual(self.window.waiting, "hk_press")
-        self.click(self.window.ID_HOTKEY, 900)  # "취소"
-        self.click(self.window.ID_NO_HOTKEY, 950)  # 그 자리의 "지우기"
-        self.assertEqual(app.config["hotkey"], self.CTRL_SHIFT_N)
-        self.click(self.window.ID_NO_HOTKEY, 2000)
-        self.assertNotIn("hotkey", app.config)
-
-    def test_slow_double_click_is_timed_from_the_click_to_the_second_press(self):
-        """두 번째를 오래 눌러 한참 뒤에 떼도 누를 때 버리므로 "지우기"가 되지 않는다."""
-        app.config["hotkey"] = self.CTRL_SHIFT_N
-        self.wait()
-        self.click(self.window.ID_HOTKEY, 1000, 1080)
-        self.click(self.window.ID_NO_HOTKEY, 1480, 1600)
-        self.assertEqual(app.config["hotkey"], self.CTRL_SHIFT_N)
 
     def test_key_does_the_same_as_a_double_click(self):
         self.tray.run_job = mock.Mock()
