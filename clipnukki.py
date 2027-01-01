@@ -1194,7 +1194,7 @@ def write_clipboard_image(img, stamp, hwnd):
             except pywintypes.error as e:
                 log(f"clipboard write failed for format {fmt}: {e!r}")
         if not written:
-            # 결과를 하나도 못 넣었으면 원래 이미지를 되돌린다(이미지 형식과 탐색기 파일 목록).
+            # 결과를 하나도 못 넣었으면 원래 복사한 것 가운데 보관한 형식을 되돌린다.
             restored = put_back(saved)
             # 보관하지 못한 형식(missed)도 되돌릴 대상에 넣어 판정한다. 하나라도 빠지면 '전부 되돌림'이 아니다.
             if saved and restored == len(saved) and not missed:
@@ -1281,20 +1281,25 @@ def copy_original(hwnd):
 TEXT_FAMILY = {win32con.CF_UNICODETEXT, win32con.CF_TEXT, win32con.CF_OEMTEXT, win32con.CF_LOCALE}
 IMAGE_FAMILY = {win32con.CF_BITMAP, win32con.CF_DIB, win32con.CF_DIBV5, win32con.CF_PALETTE, win32con.CF_HDROP}
 last_restore_dropped_other = False
+# 글자에 붙은 "기록에 남기지 말라"는 표시. 같이 되돌려야 되돌린 글자가 클립보드 기록에 남지 않는다
+PRIVACY = tuple(wcb.RegisterClipboardFormat(n) for n in (
+    "ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"))
 
 
 def has_other_formats():
-    """이미지와 파일 목록 말고 다른 형식이 같이 있었는지(되돌리지 못한다고 정확히 알리려고). 클립보드가 열린 상태에서 부른다."""
-    # 탐색기는 파일 목록에 늘 탐색기용 형식을 붙인다. 그림 없이 파일만 있으면 글자가 있을 때만 센다.
+    """되돌리는 형식 말고 다른 형식이 같이 있었는지(되돌리지 못한다고 정확히 알리려고). 클립보드가 열린 상태에서 부른다."""
+    # 탐색기는 파일 목록에 늘 탐색기용 형식을 붙인다. 그림 없이 파일만 있으면 세지 않는다.
     files_only = wcb.IsClipboardFormatAvailable(win32con.CF_HDROP) and not any(
         wcb.IsClipboardFormatAvailable(f) for f in (PNG_FORMAT, win32con.CF_DIBV5, win32con.CF_DIB))
+    if files_only:
+        return False
     fmt = 0
     try:
         while True:
             fmt = wcb.EnumClipboardFormats(fmt)
             if not fmt:
                 return False
-            if not files_only and fmt not in IMAGE_FAMILY | TEXT_FAMILY | {PNG_FORMAT}:
+            if fmt not in IMAGE_FAMILY | TEXT_FAMILY | {PNG_FORMAT, *PRIVACY}:
                 return True
     except pywintypes.error:
         return False
@@ -1325,12 +1330,14 @@ def snapshot_clipboard():
         except pywintypes.error as e:
             missed += 1
             log(f"could not keep clipboard file list: {e!r}")
-    if wcb.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
+    for fmt in (win32con.CF_UNICODETEXT, *PRIVACY):
+        if not wcb.IsClipboardFormatAvailable(fmt):
+            continue
         try:  # 그림과 파일 뒤에 둔다. copy_original이 첫 항목으로 안내 문구를 고른다
-            saved.append((win32con.CF_UNICODETEXT, wcb.GetClipboardData(win32con.CF_UNICODETEXT)))
+            saved.append((fmt, wcb.GetClipboardData(fmt)))
         except pywintypes.error as e:
             missed += 1
-            log(f"could not keep clipboard text: {e!r}")
+            log(f"could not keep clipboard format {fmt}: {e!r}")
     return saved, missed
 
 

@@ -779,12 +779,17 @@ class ClipboardTest(unittest.TestCase):
 
     def test_text_copied_with_the_picture_comes_back_when_the_result_cannot_be_written(self):
         picture = png(Image.new("RGB", (4, 4)))
-        for extra, note in (({}, ""), ({0xC123: b"<b>html</b>"}, app.tr("clip_other_formats"))):
-            with self.subTest(note=bool(note)):
-                formats = {app.PNG_FORMAT: picture, 13: b"text", **extra}
+        # "기록에 남기지 말라"는 표시가 붙은 글자는 표시까지 돌아와야 한다
+        marks = {app.wcb.RegisterClipboardFormat(name): b"\0\0\0\0" for name in (
+            "ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory",
+            "CanUploadToCloudClipboard")}
+        for kept, dropped, note in (({}, {}, ""), (marks, {}, ""),
+                                    ({}, {0xC123: b"<b>html</b>"}, app.tr("clip_other_formats"))):
+            with self.subTest(marks=bool(kept), note=bool(note)):
+                formats = {app.PNG_FORMAT: picture, 13: b"text", **kept}
                 with self.cannot_write_result():
-                    self.assertEqual(self.run_on(formats), (False, app.tr("clip_restored") + note))
-                self.assertEqual(self.clipboard.formats, {app.PNG_FORMAT: picture, 13: b"text"})
+                    self.assertEqual(self.run_on({**formats, **dropped}), (False, app.tr("clip_restored") + note))
+                self.assertEqual(self.clipboard.formats, formats)
 
     def cannot_write_result(self):
         """결과 세 형식은 못 넣고, 그 뒤에 원본을 되돌리는 것은 된다."""
