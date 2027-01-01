@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -737,7 +738,7 @@ class ClipboardTest(unittest.TestCase):
                 clipboard.owner = None
         with mock.patch.object(FakeClipboard, "CloseClipboard", emptied_right_after):
             ok, text = self.run_on(formats)
-        self.assertEqual((ok, text[:18], app._original), (True, app.tr("done", seconds=0)[:18], None))
+        self.assertEqual((ok, text, app._original), (True, app.tr("done"), None))
 
     def test_new_copy_just_before_restoring_is_kept(self):
         self.run_on({app.PNG_FORMAT: png(Image.new("RGB", (4, 4)))})
@@ -843,6 +844,13 @@ class ClipboardTest(unittest.TestCase):
                 self.assertLess(len(self.balloons[-1]), 256)
                 self.clipboard.user_copies(picture)
         self.assertEqual([cfg["original_tip"] for cfg in saved], [True])
+
+    def test_done_notice_has_no_seconds_and_the_log_keeps_them(self):
+        lines = []
+        for language, notice in (("ko", "누끼 완료. 붙여 넣으면 됩니다."), ("en", "Background removed. You can paste the result.")):
+            with mock.patch.dict(app.config, language=language), mock.patch.object(app, "log", lines.append):
+                self.assertEqual(self.run_on({app.PNG_FORMAT: png(Image.new("RGB", (4, 4)))}), (True, notice))
+        self.assertEqual(len([line for line in lines if re.fullmatch(r"processed in \d+\.\ds \(ok\)", line)]), 2)
 
     def test_closing_the_source_app_is_not_a_new_copy(self):
         def close_app():

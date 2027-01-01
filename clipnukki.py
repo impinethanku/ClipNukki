@@ -120,7 +120,7 @@ EN = {
     "bad_image": "Could not read this image. It may be damaged or too large. Try another image.",
     "skipped": "The image already has a transparent background, so the clipboard was left as it is.",
     "skipped_result": "The result is already on the clipboard, so it was left as it is. To run it again, first choose 'Copy the original again' from the right-click menu.",
-    "done": "Background removed in {seconds:.1f}s. You can paste the result.",
+    "done": "Background removed. You can paste the result.",
     "memory": "Out of memory. Close other apps or switch to Standard.",
     "error": "Failed: {error}",
     "settings": "Settings…",
@@ -255,7 +255,7 @@ KO = {
     "bad_image": "이미지를 읽을 수 없습니다. 손상됐거나 너무 클 수 있습니다. 다른 이미지로 다시 시도해 주세요.",
     "skipped": "이미 배경이 투명해 클립보드를 그대로 두었습니다.",
     "skipped_result": "클립보드에 이미 배경을 지운 결과가 있어 그대로 두었습니다. 다시 지우려면 오른쪽 메뉴에서 '원본 다시 복사'를 누른 뒤 다시 실행하세요.",
-    "done": "누끼 완료. 붙여 넣으면 됩니다 ({seconds:.1f}초).",
+    "done": "누끼 완료. 붙여 넣으면 됩니다.",
     "memory": "메모리가 부족합니다. 다른 프로그램을 닫거나 기본 품질로 바꿔 보세요.",
     "error": "실패: {error}",
     "settings": "설정…",
@@ -1338,6 +1338,7 @@ def process_clipboard(hwnd, progress=lambda s: None):
     if "trim" in config:
         out = trim_empty(out)
     result = write_clipboard_image(out, stamp, hwnd)
+    log(f"processed in {time.monotonic() - t:.1f}s ({result})")  # 알림에는 걸린 시간을 적지 않는다
     if result == "changed":
         return False, tr("clipboard_changed")
     if result in ("restored", "partial_restore"):
@@ -1347,7 +1348,7 @@ def process_clipboard(hwnd, progress=lambda s: None):
         return False, tr("clip_lost")
     if result == "partial":
         return True, tr("clip_partial")
-    return True, tr("done", seconds=time.monotonic() - t)
+    return True, tr("done")
 
 
 # 아이콘 그림은 draw_icon 한 곳에서 정한다. clipnukki.ico(실행 파일, 설정 창, 쉬는 중 트레이)는 make_icon으로 만든 것이다.
