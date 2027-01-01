@@ -13,6 +13,7 @@ _data = tempfile.TemporaryDirectory()
 os.environ["LOCALAPPDATA"] = _data.name  # 사용자의 진짜 설정과 모델 폴더를 쓰지 않는다
 
 import numpy as np
+import win32ui
 from PIL import Image
 
 import clipnukki as app
@@ -1079,6 +1080,47 @@ class SettingsLayoutTest(unittest.TestCase):
         window.on_command(window.hwnd, 0, window.ID_ADVANCED, 0)
         shown = [text for text, visible in self.texts(window) if visible]
         self.assertTrue(any(text.startswith("©") for text in shown))
+
+    def grab(self, window, hwnd):
+        """컨트롤이 그린 그림(검은 글자 자리를 재려고)."""
+        left, top, right, bottom = self.rect(hwnd)
+        dc = app.win32gui.GetDC(hwnd)
+        source = win32ui.CreateDCFromHandle(dc)
+        memory = source.CreateCompatibleDC()
+        bitmap = win32ui.CreateBitmap()
+        bitmap.CreateCompatibleBitmap(source, right - left, bottom - top)
+        memory.SelectObject(bitmap)
+        app.win32gui.SendMessage(hwnd, app.win32con.WM_PRINTCLIENT, memory.GetSafeHdc(), app.win32con.PRF_CLIENT)
+        image = Image.frombuffer("RGB", (right - left, bottom - top), bitmap.GetBitmapBits(True), "raw", "BGRX", 0, 1)
+        image = image.convert("L")
+        memory.DeleteDC()
+        app.win32gui.ReleaseDC(hwnd, dc)
+        return image
+
+    def test_checks_are_drawn_with_text_level_with_the_box_and_notes_under_the_text(self):
+        for language in ("ko", "en"):
+            with self.subTest(language), mock.patch.dict(app.config, language=language), \
+                    mock.patch.object(app, "draw_check", wraps=app.draw_check) as draw:
+                window = self.open()
+                indent = app.scale(16 + app.CHECK_INDENT) - app.scale(16)
+                notes = []
+                app.win32gui.EnumChildWindows(window.hwnd, lambda hwnd, _: notes.append(hwnd) if
+                                              app.win32gui.GetWindowText(hwnd) == app.tr("trim_note") else None, None)
+                self.assertEqual(self.rect(notes[0])[0], self.rect(window.trim)[0] + indent)
+                for control in (window.auto, window.trim, window.radio["lite"], window.radio["general"]):
+                    draw.reset_mock()
+                    image = self.grab(window, control)
+                    draw.assert_called()  # Windows 기본 그림이 아니라 우리가 그렸다
+                    background = image.getpixel((image.width - 1, 0))
+                    box = image.crop((0, 0, indent - 2, image.height)).point(
+                        lambda v: 255 if abs(v - background) > 20 else 0).getbbox()
+                    ink = image.crop((indent - 1, 0, image.width, image.height)).point(
+                        lambda v: 255 if v < 160 else 0)
+                    rows = [sum(1 for x in range(ink.width) if ink.getpixel((x, y))) for y in range(ink.height)]
+                    first = min(y for y, n in enumerate(rows) if n)
+                    base = max(y for y, n in enumerate(rows) if n >= max(rows) * .35)  # 글자 몸통의 밑선
+                    self.assertLessEqual(abs((first + base + 1) / 2 - (box[1] + box[3]) / 2), 1,
+                                         app.win32gui.GetWindowText(control))
 
     def test_cancel_takes_the_place_of_the_button_that_was_pressed(self):
         for hotkey, label in ((None, "Set"), (6 << 8 | ord("N"), "Change")):

@@ -1499,6 +1499,60 @@ class SCROLLINFO(ctypes.Structure):
                 ("nPage", wintypes.UINT), ("nPos", ctypes.c_int), ("nTrackPos", ctypes.c_int)]
 
 
+CHECK_INDENT = 18  # 체크, 라디오 단추의 왼쪽에서 글이 시작하는 곳까지(96 DPI). 밑의 작은 설명 글도 여기서 시작한다
+
+
+class NMHDR(ctypes.Structure):  # 64비트에서 뒤에 4바이트가 비므로 따로 묶어야 다음 칸 자리가 맞는다
+    _fields_ = [("hwndFrom", wintypes.HWND), ("idFrom", ctypes.c_size_t), ("code", ctypes.c_int)]
+
+
+class NMCUSTOMDRAW(ctypes.Structure):
+    _anonymous_ = ("head",)
+    _fields_ = [("head", NMHDR), ("stage", wintypes.DWORD), ("hdc", wintypes.HDC), ("rc", wintypes.RECT),
+                ("item", ctypes.c_size_t), ("state", wintypes.UINT), ("param", wintypes.LPARAM)]
+
+
+class GLYPHMETRICS(ctypes.Structure):
+    _fields_ = [("width", wintypes.UINT), ("height", wintypes.UINT), ("origin", wintypes.POINT),
+                ("step_x", ctypes.c_short), ("step_y", ctypes.c_short)]
+
+
+def glyph_middle(hdc, text):
+    """글 줄의 맨 위에서 글자 몸통 가운데까지의 픽셀. 몸통은 한글이 있으면 '한', 아니면 'H'로 잰다."""
+    letter = "한" if any("가" <= c <= "힣" for c in text) else "H"
+    glyph, identity = GLYPHMETRICS(), (ctypes.c_short * 8)(0, 1, 0, 0, 0, 0, 0, 1)  # MAT2 단위 행렬
+    windll.gdi32.GetGlyphOutlineW(wintypes.HDC(hdc), ord(letter), 0, ctypes.byref(glyph), 0, None, identity)
+    return win32gui.GetTextMetrics(hdc)["Ascent"] - glyph.origin.y + glyph.height / 2
+
+
+def draw_check(hdc, rect, theme, box, indent, text, radio, checked, item_state, focus):
+    """체크 상자나 라디오 단추 하나를 그린다. Windows 기본 그림은 배율에 따라 글이 상자보다 1~4px 어긋난다."""
+    left, top, right, bottom = rect
+    win32gui.FillRect(hdc, rect, win32gui.GetSysColorBrush(win32con.COLOR_BTNFACE))
+    box_top = top + (bottom - top - box) // 2
+    place = (left, box_top, left + box, box_top + box)
+    disabled, pressed, hot = item_state & 0x4, item_state & 0x1, item_state & 0x40  # CDIS_*
+    if theme:
+        state = (4 if disabled else 3 if pressed else 2 if hot else 1) + (4 if checked else 0)
+        ctypes.WinDLL("uxtheme").DrawThemeBackground(wintypes.HANDLE(theme), wintypes.HDC(hdc), 2 if radio else 3,
+                                                     state, ctypes.byref(wintypes.RECT(*place)), None)
+    else:
+        win32gui.DrawFrameControl(hdc, place, win32con.DFC_BUTTON,
+                                  (win32con.DFCS_BUTTONRADIO if radio else win32con.DFCS_BUTTONCHECK)
+                                  | (win32con.DFCS_CHECKED if checked else 0)
+                                  | (win32con.DFCS_INACTIVE if disabled else 0))
+    text_top = int(box_top + box / 2 - glyph_middle(hdc, text) + .5)
+    win32gui.SetBkMode(hdc, win32con.TRANSPARENT)
+    win32gui.SetTextColor(hdc, win32api.GetSysColor(win32con.COLOR_GRAYTEXT if disabled else win32con.COLOR_WINDOWTEXT))
+    width, height = win32gui.GetTextExtentPoint32(hdc, text)
+    words = (left + indent, text_top, right, text_top + height)
+    win32gui.DrawText(hdc, text, -1, words, win32con.DT_SINGLELINE | win32con.DT_NOPREFIX | win32con.DT_NOCLIP)
+    if focus:
+        win32gui.SetTextColor(hdc, win32api.GetSysColor(win32con.COLOR_WINDOWTEXT))
+        win32gui.DrawFocusRect(hdc, (words[0] - 1, max(top, text_top), min(right, words[0] + width + 1),
+                                     min(bottom, text_top + height)))
+
+
 def work_area():
     """마우스가 있는 모니터(트레이 메뉴를 연 곳)의 작업 표시줄을 뺀 영역, 화면 픽셀."""
     try:
@@ -1577,7 +1631,7 @@ class SettingsWindow:
             pc.hCursor = win32gui.LoadCursor(0, win32con.IDC_ARROW)
             pc.lpfnWndProc = {m: self.dispatch(name, pane=True) for m, name in (
                 (win32con.WM_COMMAND, "on_command"), (win32con.WM_CTLCOLORSTATIC, "on_color"),
-                (win32con.WM_MOUSEWHEEL, "on_wheel"), (0x020E, "on_hwheel"))}
+                (win32con.WM_MOUSEWHEEL, "on_wheel"), (0x020E, "on_hwheel"), (win32con.WM_NOTIFY, "on_notify"))}
             win32gui.RegisterClass(pc)
         except win32gui.error:
             pass
@@ -1613,6 +1667,7 @@ class SettingsWindow:
                 win32gui.SendMessage(self.hwnd, win32con.WM_SETICON, which, icon)
         self.colors = {}
         self.rows = []
+        self.checks = {}  # 직접 그리는 체크 상자(False)와 라디오 단추(True)
         self.layout_key = None
         self.last_layout = (set(), False)
         self.build()
@@ -1690,18 +1745,20 @@ class SettingsWindow:
             dy = 24 + i * 42
             self.radio[key] = self.add("BUTTON", "", cid, 28, dy, W - 44, 20,  # 글은 상태가 바뀌므로 refresh가 적는다
                                        win32con.BS_AUTORADIOBUTTON | tab | (grp if i == 0 else 0))
-            self.label(tr("mem", gb=MODELS[key]["mem_gb"]), 46, dy + 20, W - 62, 16, color="gray", font=self.small)
+            self.checks[self.radio[key]] = True
+            self.label(tr("mem", gb=MODELS[key]["mem_gb"]), 28 + CHECK_INDENT, dy + 20, W - 44 - CHECK_INDENT, 16,
+                       color="gray", font=self.small)
         self.row("hint", 40)
         self.label(tr("hint"), 28, 0, W - 44, 34, color="gray")
         self.row("lowmem", 40)
         self.lowmem = self.label("", 28, 0, W - 44, 34, color="warn")
         self.separator()
         self.row("general", 118)
-        # 배율이 높으면 체크 상자의 글이 상자보다 1.5~4px 아래에 그려진다. 위 맞춤이면 100%와 175% 모두 1px 안이다
-        check = win32con.BS_AUTOCHECKBOX | (win32con.BS_TOP if dpi() > 96 else 0) | tab | grp
+        check = win32con.BS_AUTOCHECKBOX | tab | grp
         self.auto = self.add("BUTTON", tr("set_autostart"), self.ID_AUTO, 16, 0, W - 32, 22, check)
         self.trim = self.add("BUTTON", tr("set_trim"), self.ID_TRIM, 16, 28, W - 32, 22, check)
-        self.label(tr("trim_note"), 34, 52, W - 50, color="gray")
+        self.checks.update({self.auto: False, self.trim: False})
+        self.label(tr("trim_note"), 16 + CHECK_INDENT, 52, W - 32 - CHECK_INDENT, color="gray")
         # 언어와 고급 설정 단추는 한 줄이다. 콤보 상자의 높이는 글꼴이 정하므로 만든 뒤에 재서 나머지를 맞춘다
         language_name = self.label(tr("set_language"), 16, 82, 100, style=0x200)  # SS_CENTERIMAGE
         self.lang = self.add("COMBOBOX", "", self.ID_LANG, 124, 82, 200, 120,
@@ -1995,6 +2052,33 @@ class SettingsWindow:
         if layout != self.layout_key:
             self.layout_key = layout
             self.place(hidden, self.cancel_shown)
+
+    def on_notify(self, hwnd, msg, wparam, lparam):
+        notice = NMCUSTOMDRAW.from_address(lparam)
+        # NM_CUSTOMDRAW의 그리기 전(CDDS_PREPAINT)만 받는다
+        if notice.code != -12 or notice.stage != 1 or notice.hwndFrom not in self.checks:
+            return 0
+        control, radio = notice.hwndFrom, self.checks[notice.hwndFrom]
+        uxtheme = ctypes.WinDLL("uxtheme")
+        uxtheme.OpenThemeData.restype = wintypes.HANDLE
+        theme = uxtheme.OpenThemeData(wintypes.HWND(control), "BUTTON")
+        size = wintypes.SIZE(scale(13), scale(13))
+        if theme:
+            uxtheme.GetThemePartSize(wintypes.HANDLE(theme), wintypes.HDC(notice.hdc), 2 if radio else 3, 1, None,
+                                     2, ctypes.byref(size))  # TS_DRAW
+        old = win32gui.SelectObject(notice.hdc, win32gui.SendMessage(control, win32con.WM_GETFONT, 0, 0))
+        x = win32gui.ScreenToClient(self.pane, win32gui.GetWindowRect(control)[:2])[0] + self.hscroll
+        x96 = round(x * 96 / dpi())
+        try:
+            draw_check(notice.hdc, (notice.rc.left, notice.rc.top, notice.rc.right, notice.rc.bottom), theme,
+                       size.cx, scale(x96 + CHECK_INDENT) - scale(x96), win32gui.GetWindowText(control), radio,
+                       win32gui.SendMessage(control, win32con.BM_GETCHECK, 0, 0), notice.state,
+                       notice.state & 0x10 and not win32gui.SendMessage(control, 0x0129, 0, 0) & 1)  # 초점 표시를 감춘 때는 뺀다
+        finally:
+            win32gui.SelectObject(notice.hdc, old)
+            if theme:
+                uxtheme.CloseThemeData(wintypes.HANDLE(theme))
+        return 4  # CDRF_SKIPDEFAULT
 
     def on_color(self, hwnd, msg, wparam, lparam):
         tone = self.colors.get(lparam)
